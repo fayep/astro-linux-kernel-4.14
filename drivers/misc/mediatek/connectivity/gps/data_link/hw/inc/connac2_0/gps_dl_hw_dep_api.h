@@ -9,12 +9,13 @@
 #include "conn_infra/conn_infra_cfg.h"
 #include "conn_infra/conn_host_csr_top.h"
 
-#define GDL_HW_SUPPORT_LIST "SUPPORT:MT6885,MT6893"
+#define GDL_HW_SUPPORT_LIST "SUPPORT:MT6873,MT6885,MT6893"
 
 #define GDL_HW_CHECK_CONN_INFRA_VER(p_poll_okay, p_poll_ver)             \
 	GDL_HW_POLL_ENTRY_VERBOSE(GPS_DL_CONN_INFRA_BUS,                 \
 		CONN_INFRA_CFG_CONN_HW_VER_RO_CONN_HW_VERSION,           \
 		p_poll_okay, p_poll_ver, POLL_DEFAULT, (                 \
+			(*p_poll_ver == GDL_HW_CONN_INFRA_VER_MT6873) || \
 			(*p_poll_ver == GDL_HW_CONN_INFRA_VER_MT6885) || \
 			(*p_poll_ver == GDL_HW_CONN_INFRA_VER_MT6893))   \
 	)

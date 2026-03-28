@@ -13,7 +13,7 @@ MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
 ###############################################################################
 # Necessary Check
 MTK_PLATFORM := $(subst ",,$(CONFIG_MTK_PLATFORM))
-ifeq ($(CONFIG_MTK_GPS_SUPPORT), y)
+ifneq ($(CONFIG_MTK_GPS_SUPPORT),)
 
 ifneq ($(KERNEL_OUT),)
     ccflags-y += -imacros $(KERNEL_OUT)/include/generated/autoconf.h
@@ -59,7 +59,7 @@ ccflags-y += -I$(srctree)/drivers/devfreq
 ###############################################################################
 
 MODULE_NAME := gps_drv
-obj-y += $(MODULE_NAME).o
+obj-$(CONFIG_MTK_GPS_SUPPORT) += $(MODULE_NAME).o
 
 GPS_DRV_CONTROL_LNA := n
 SELECT_GPS_DL_DRV := n
@@ -77,6 +77,16 @@ ifeq ($(CONFIG_MACH_MT6833),y)
 ccflags-y += -DCONFIG_GPSL5_SUPPORT
 ccflags-y += -DCONFIG_GPS_CTRL_LNA_SUPPORT
 GPS_DRV_CONTROL_LNA := y
+endif
+
+ifeq ($(CONFIG_MACH_MT6873),y)
+SELECT_GPS_DL_DRV := y
+# MT6873 (Dimensity 820) uses connac2_0 CODA, same as MT6885/MT6893
+ccflags-y += -I$(GPS_SRC_FOLDER)/data_link/hw/inc/connac2_0
+ccflags-y += -I$(GPS_SRC_FOLDER)/data_link/hw/inc/connac2_0/coda_gen
+ifeq ($(CONFIG_MTK_COMBO_CHIP_CONSYS_6873),y)
+GPS_DL_HAS_CONNINFRA_DRV := y
+endif
 endif
 
 ifeq ($(CONFIG_MACH_MT6885),y)
@@ -218,5 +228,5 @@ endif
 
 endif
 
-endif #ifeq ($(CONFIG_MTK_GPS_SUPPORT), y)
+endif #ifneq ($(CONFIG_MTK_GPS_SUPPORT),)
 # EOF

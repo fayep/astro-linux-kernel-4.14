@@ -14,7 +14,7 @@
 
 #if (GPS_DL_SET_EMI_MPU_CFG)
 #include <memory/mediatek/emi.h>
-#if (defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6893))
+#if (defined(CONFIG_MACH_MT6873) || defined(CONFIG_MACH_MT6885) || defined(CONFIG_MACH_MT6893))
 #define GPS_DL_EMI_MPU_DOMAIN_AP      0
 #define GPS_DL_EMI_MPU_DOMAIN_CONN    2
 #define GPS_DL_EMI_MPU_REGION_NUM     29

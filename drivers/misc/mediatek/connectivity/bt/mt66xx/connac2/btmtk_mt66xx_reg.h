@@ -286,7 +286,11 @@ static uint8_t g_dump_cr_buffer[BT_CR_DUMP_BUF_SIZE];
 #define _BIN_NAME_POSTFIX 			".bin"
 #define _BIN_NAME_UPDATE_POSTFIX 	"-u.bin"
 
-#if (CONNAC20_CHIPID == 6885)
+#if (CONNAC20_CHIPID == 6873)
+	#define _BIN_NAME_MCU			"soc2_0_ram_mcu_3b_1_hdr"
+	#define _BIN_NAME_BT			"soc2_0_ram_bt_3b_1_hdr"
+	#define CONN_INFRA_CFG_ID		(0x10070000)
+#elif (CONNAC20_CHIPID == 6885)
 #ifdef BT_CUS_FEATURE
 	#define _BIN_NAME_MCU			"soc3_0_ram_mcu_1b_1_hdr"
 	#define _BIN_NAME_BT			"soc3_0_ram_bt_1b_1_hdr"
