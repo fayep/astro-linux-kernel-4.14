@@ -59,6 +59,7 @@ static void _consys_hw_conninfra_sleep(void);
 
 #ifdef CONFIG_OF
 const struct of_device_id apconninfra_of_ids[] = {
+	{.compatible = "mediatek,mt6873-consys",}, /* MT6873 */
 	{.compatible = "mediatek,mt6885-consys",},
 	{.compatible = "mediatek,mt6893-consys",},
 	{.compatible = "mediatek,mt6873-consys",},
