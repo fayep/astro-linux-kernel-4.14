@@ -229,15 +229,17 @@ EXPORT_SYMBOL(mtk_wcn_wmt_wlan_unreg);
  * A local mutex preserves the mutual-exclusion guarantee.
  * TODO: replace with conninfra EMI semaphore if one is exported in future.
  * -----------------------------------------------------------------------*/
-void mtk_wcn_wmt_mpu_lock_aquire(VOID)
+INT32 mtk_wcn_wmt_mpu_lock_aquire(VOID)
 {
 	mutex_lock(&g_mpu_lock);
+	return 0;
 }
 EXPORT_SYMBOL(mtk_wcn_wmt_mpu_lock_aquire);
 
-void mtk_wcn_wmt_mpu_lock_release(VOID)
+INT32 mtk_wcn_wmt_mpu_lock_release(VOID)
 {
 	mutex_unlock(&g_mpu_lock);
+	return 0;
 }
 EXPORT_SYMBOL(mtk_wcn_wmt_mpu_lock_release);
 
