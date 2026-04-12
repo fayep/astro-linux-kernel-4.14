@@ -36,7 +36,7 @@ static u16 kpd_keymap_state[KPD_NUM_MEMS] = {
 };
 extern struct input_dev *aw9523_kpd_input_dev;
 extern bool aw9523MetaKeyPressed;
-bool powerKeyWasPressed = false;
+extern bool aw9523KeyboardClosed;
 
 static void enable_kpd(int enable)
 {
@@ -240,12 +240,15 @@ void kpd_pmic_pwrkey_hal(unsigned long pressed)
 	struct task_struct *hd_thread;
 #endif
 
-	kpd_print("pwrkey_hal pressed:%d, meta:%d, was:%d \n",(int)pressed,aw9523MetaKeyPressed,powerKeyWasPressed);
-	if (aw9523MetaKeyPressed || powerKeyWasPressed) {
+	kpd_print("pwrkey_hal pressed:%d, meta:%d, closed:%d\n",
+		(int)pressed, aw9523MetaKeyPressed, aw9523KeyboardClosed);
+	if (aw9523KeyboardClosed || aw9523MetaKeyPressed) {
+		/* Keyboard closed → must be the side power/fingerprint button.
+		 * Keyboard open + FN held → FN+ESC → power action. */
 		kpd_print("KEY_POWER");
 		input_report_key(aw9523_kpd_input_dev, KEY_POWER, pressed);
-		powerKeyWasPressed = !!pressed;
 	} else {
+		/* Keyboard open, no FN → keyboard ESC key. */
 		kpd_print("KEY_ESC");
 		input_report_key(aw9523_kpd_input_dev, KEY_ESC, pressed);
 	}

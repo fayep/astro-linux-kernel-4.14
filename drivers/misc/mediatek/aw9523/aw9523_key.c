@@ -170,7 +170,7 @@ KEY_STATE key_map[] = {
         {"T",       KEY_T,          0, KROW_P0_1, KROW_P1_3},
         {"F",       KEY_F,          0, KROW_P0_2, KROW_P1_3},
         {"X",       KEY_X,          0, KROW_P0_3, KROW_P1_3},
-        {"META-L",  KEY_LEFTMETA,   0, KROW_P0_4, KROW_P1_3},
+        {"FN",      KEY_FN,         0, KROW_P0_4, KROW_P1_3},
         {"SHIFT-R", KEY_RIGHTSHIFT, 0, KROW_P0_5, KROW_P1_3},
         {"P",       KEY_P,          0, KROW_P0_6, KROW_P1_3},
         {"NULL",    KEY_UNKNOWN,    0, KROW_P0_7, KROW_P1_3},
@@ -267,6 +267,7 @@ static void aw9523_i2c_early_resume(struct i2c_client *client);
 #endif
 
 bool aw9523MetaKeyPressed = false;
+bool aw9523KeyboardClosed = false;  /* true when slide is closed; updated by hall sensor */
 struct input_dev *aw9523_kpd_input_dev;
 extern struct extcon_dev *fcover_data;
 
@@ -459,16 +460,16 @@ static void aw9523_key_eint_work(struct work_struct *work) {
                         keymap[idx].key_val = 0;
                         release_codes[release_count] = keymap[idx].key_code;
                         release_count++;
-                        if (keymap[idx].key_code == KEY_LEFTMETA) {
-                            AW9523_LOG("LEFTMETA RELEASE");
+                        if (keymap[idx].key_code == KEY_FN) {
+                            AW9523_LOG("FN RELEASE");
                             aw9523MetaKeyPressed = false;
                         }
                     } else {    // press
                         keymap[idx].key_val = 1;
                         press_codes[press_count] = keymap[idx].key_code;
                         press_count++;
-                        if (keymap[idx].key_code == KEY_LEFTMETA) {
-                            AW9523_LOG("LEFTMETA PRESS");
+                        if (keymap[idx].key_code == KEY_FN) {
+                            AW9523_LOG("FN PRESS");
                             aw9523MetaKeyPressed = true;
                         }
                     }
@@ -754,7 +755,7 @@ static void aw9523_input_register(void) {
     input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_COMMA);
     input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_LEFTALT);
     input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_M);
-    input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_LEFTMETA);
+    input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_FN);
     input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_SPACE);
     input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_DOT);
     input_set_capability(aw9523_key->input_dev, EV_KEY, KEY_LEFTCTRL);
@@ -797,11 +798,13 @@ static int aw9523_hall_notifier_callback(struct notifier_block *self, unsigned l
     if (event == HALL_FCOVER_CLOSE) {
         AW9523_LOG("%s: hall notify device closed.\n", __func__);
         aw9523->is_device_closed = true;
+        aw9523KeyboardClosed = true;
         aw9523_i2c_early_suspend(aw9523_i2c_client);
     } else if (event == HALL_FCOVER_OPEN) {
         AW9523_LOG("%s: hall notify device opened.\n", __func__);
         aw9523_i2c_early_resume(aw9523_i2c_client);
         aw9523->is_device_closed = false;
+        aw9523KeyboardClosed = false;
     }
     return 0;
 }

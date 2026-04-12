@@ -56,7 +56,7 @@ endif
 ifneq ($(CONFIG_MTK_FMRADIO),)
 
 MODULE_NAME := fmradio_drv
-obj-$(CONFIG_MTK_FMRADIO) += $(MODULE_NAME).o
+obj-$(if $(filter m,$(CONFIG_MTK_FMRADIO)),m,y) += $(MODULE_NAME).o
 
 ifeq ($(CFG_FM_CHIP),)
     FM_CHIP := mt6631_6635

@@ -81,14 +81,13 @@ endif
         export WIFI_IP_SET=3
         export WIFI_ENABLE_GCOV=
         export MTK_ANDROID_EMI=y
-        export MTK_ANDROID_WMT=y
+        export MTK_ANDROID_WMT=n
         export WLAN_CHIP_ID=6873
-        export MTK_COMBO_CHIP=CONNAC2X2
+        export MTK_COMBO_CHIP=CONNAC2X2_SOC3_0
         export CONFIG_MTK_COMBO_WIFI_HIF=axi
-        export MTK_ANDROID_WMT=y
         export MTK_WLAN_SERVICE=yes
         export MODULE_NAME=wlan_drv_gen4m
-        export ADAPTOR_OPTS=CONNAC2X2
+        export ADAPTOR_OPTS=CONNAC2X2_SOC3_0
         obj-$(CONFIG_MTK_COMBO) += common/
         obj-$(CONFIG_MTK_COMBO_WIFI) += wlan/adaptor/
         obj-$(CONFIG_MTK_COMBO_WIFI) += wlan/core/gen4m/
@@ -111,6 +110,9 @@ endif
     obj-$(CONFIG_MTK_FMRADIO) += fmradio/
 
     obj-$(CONFIG_MTK_COMBO_GPS) += gps/
+
+    obj-$(CONFIG_SCALPEL) += scalpel/
+    obj-$(CONFIG_SCALPEL_WIFI) += scalpel_wifi/
 
 # Otherwise we were called directly from the command line;
 # invoke the kernel build system.

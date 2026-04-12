@@ -1099,13 +1099,15 @@ enum {
 };
 
 static void novatek_input_report_rotated(int rotation, int xpos, int ypos) {
+	int x_max = ts->abs_x_max;
+	int y_max = ts->abs_y_max;
 	switch (rotation) {
 		case RR_Rotate_0: // 1
-			input_report_abs(tpd->dev, ABS_MT_POSITION_X, (1080-xpos));
-			input_report_abs(tpd->dev, ABS_MT_POSITION_Y, (2160-ypos));
+			input_report_abs(tpd->dev, ABS_MT_POSITION_X, (x_max-xpos));
+			input_report_abs(tpd->dev, ABS_MT_POSITION_Y, (y_max-ypos));
 			break;
 		case RR_Rotate_90: // 2
-			input_report_abs(tpd->dev, ABS_MT_POSITION_X, (2160-ypos));
+			input_report_abs(tpd->dev, ABS_MT_POSITION_X, (y_max-ypos));
 			input_report_abs(tpd->dev, ABS_MT_POSITION_Y, xpos);
 			break;
 		case RR_Rotate_180: // 4
@@ -1907,13 +1909,12 @@ static ssize_t novatek_store_screen_rotation(struct device *dev, struct device_a
 			switch (val) {
 				case RR_Rotate_0:
 				case RR_Rotate_180:
-					x_max = 1080;
-					y_max = 2160;
+					/* keep x_max/y_max from IC */
 					break;
 				case RR_Rotate_90:
 				case RR_Rotate_270:
-					x_max = 2160;
-					y_max = 1080;
+					x_max = ts->abs_y_max;
+					y_max = ts->abs_x_max;
 					break;
 			}
 

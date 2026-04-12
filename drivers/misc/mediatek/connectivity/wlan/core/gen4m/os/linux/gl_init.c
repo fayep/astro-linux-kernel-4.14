@@ -5336,9 +5336,12 @@ static int initWlan(void)
 	gConEmiSizeFinal = gConEmiSize;
 
 #if (CFG_SUPPORT_CONNINFRA == 1)
+	pr_info("[astro-wifi] initWlan: calling conninfra_get_phy_addr\n");
 	conninfra_get_phy_addr(
 		(unsigned int *)&gConEmiPhyBaseFinal,
 		(unsigned int *)&gConEmiSizeFinal);
+	pr_info("[astro-wifi] initWlan: phy_addr=0x%x size=0x%x\n",
+		(unsigned int)gConEmiPhyBaseFinal, (unsigned int)gConEmiSizeFinal);
 #endif
 
 #ifdef CFG_DRIVER_INF_NAME_CHANGE
@@ -5355,7 +5358,7 @@ static int initWlan(void)
 
 	wlanDebugInit();
 
-	DBGLOG(INIT, INFO, "initWlan\n");
+	pr_info("[astro-wifi] initWlan: wlanDebugInit done\n");
 
 	/* memory pre-allocation */
 #if CFG_PRE_ALLOCATION_IO_BUFFER
@@ -5364,13 +5367,19 @@ static int initWlan(void)
 	kalInitIOBuffer(FALSE);
 #endif
 
+	pr_info("[astro-wifi] initWlan: kalInitIOBuffer done\n");
+
 #if WLAN_INCLUDE_SYS
 	sysInitFs();
 #endif
 
+	pr_info("[astro-wifi] initWlan: calling wlanCreateWirelessDevice\n");
 	wlanCreateWirelessDevice();
-	if (gprWdev[0] == NULL)
+	if (gprWdev[0] == NULL) {
+		pr_info("[astro-wifi] initWlan: wlanCreateWirelessDevice returned NULL\n");
 		return -ENOMEM;
+	}
+	pr_info("[astro-wifi] initWlan: wlanCreateWirelessDevice ok\n");
 
 	prGlueInfo = (struct GLUE_INFO *) wiphy_priv(
 			     wlanGetWiphy());
@@ -5381,11 +5390,13 @@ static int initWlan(void)
 	}
 	gPrDev = NULL;
 
+	pr_info("[astro-wifi] initWlan: calling glRegisterBus\n");
 #if CFG_MTK_ANDROID_WMT && (CFG_SUPPORT_CONNINFRA == 0)
 	mtk_wcn_wmt_mpu_lock_aquire();
 #endif
 	ret = ((glRegisterBus(wlanProbe,
 			      wlanRemove) == WLAN_STATUS_SUCCESS) ? 0 : -EIO);
+	pr_info("[astro-wifi] initWlan: glRegisterBus ret=%d\n", ret);
 #ifdef CONFIG_MTK_EMI
 	/* Set WIFI EMI protection to consys permitted on system boot up */
 	kalSetEmiMpuProtection(gConEmiPhyBaseFinal, true);

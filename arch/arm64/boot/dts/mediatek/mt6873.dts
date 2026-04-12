@@ -6186,6 +6186,7 @@
 	touch {
 		compatible = "mediatek,touch";
 		phandle = <0x197>;
+		tpd-screen-rotation = <4>;
 	};
 
 	hall {

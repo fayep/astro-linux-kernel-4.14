@@ -167,11 +167,14 @@ int mtk_wland_thread_main(void *data)
 		if (test_and_clear_bit(ADAPTOR_FLAG_ON_BIT, &g_ulOnoffFlag)) {
 			if (!g_fgIsWiFiOn) {
 				if (mtk_wlan_probe_function != NULL) {
+					pr_info("[astro-wifi] wland: calling probe, pre_cal=%d\n",
+						get_pre_cal_status());
 					while (get_pre_cal_status() == 1) {
 						WIFI_DBG_FUNC("Precal is ongoing.\n");
 						msleep(300);
 					}
 					g_data = (*mtk_wlan_probe_function)();
+					pr_info("[astro-wifi] wland: probe returned %d\n", g_data);
 					if (g_data == 0)
 						g_fgIsWiFiOn = MTK_WCN_BOOL_TRUE;
 				} else {

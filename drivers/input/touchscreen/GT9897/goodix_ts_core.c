@@ -1101,6 +1101,10 @@ static void goodix_ts_set_screen_rotation(struct input_dev *input_dev, int val) 
 				y_max = ts_bdata->panel_max_y;
 				break;
 			case RR_Rotate_90:
+				/* Astro Slide: IC is naturally portrait, no axis swap needed */
+				x_max = ts_bdata->panel_max_x;
+				y_max = ts_bdata->panel_max_y;
+				break;
 			case RR_Rotate_270:
 				x_max = ts_bdata->panel_max_y;
 				y_max = ts_bdata->panel_max_x;
@@ -1126,9 +1130,9 @@ static void goodix_ts_report_rotated(struct input_dev *dev, int rotation, int xp
 			x = ts_bdata->panel_max_x - xpos;
 			y = ypos;
 			break;
-		case RR_Rotate_90: // 2
-			x = ypos;
-			y = xpos;
+		case RR_Rotate_90: // 2 - Astro Slide: IC portrait, X axis mirrored
+			x = ts_bdata->panel_max_x - xpos;
+			y = ypos;
 			break;
 		case RR_Rotate_180: // 4
 			x = xpos;

@@ -142,6 +142,9 @@ void tpd_get_dts_info(void)
 		of_property_read_u32(node1,
 			"tpd-rst-ext-gpio-num",
 			&tpd_dts_data.rst_ext_gpio_num);
+		of_property_read_u32(node1,
+			"tpd-screen-rotation",
+			&tpd_dts_data.tpd_screen_rotation);
 
 	} else {
 		printk("can't find touch compatible custom node\n");

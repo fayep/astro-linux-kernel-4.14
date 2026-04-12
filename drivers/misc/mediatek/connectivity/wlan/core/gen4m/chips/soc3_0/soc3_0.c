@@ -2494,8 +2494,10 @@ int hifWmmcuPwrOn(void)
 
 #if (CFG_SUPPORT_CONNINFRA == 1)
 	/* conninfra power on */
+	pr_info("[astro-wifi] hifWmmcuPwrOn: calling conninfra_pwr_on(WIFI)\n");
 	if (!kalIsWholeChipResetting()) {
 		ret = conninfra_pwr_on(CONNDRV_TYPE_WIFI);
+		pr_info("[astro-wifi] conninfra_pwr_on ret=%d\n", ret);
 		if (ret == CONNINFRA_ERR_RST_ONGOING) {
 			DBGLOG(INIT, ERROR,
 				"Conninfra is doing whole chip reset.\n");

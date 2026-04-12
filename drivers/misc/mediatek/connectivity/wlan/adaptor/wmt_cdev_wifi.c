@@ -812,9 +812,8 @@ void mtk_wcn_wmt_wifi_exit(void)
 }
 EXPORT_SYMBOL(mtk_wcn_wmt_wifi_exit);
 
-#else
+#endif
 
+/* Always register module init/exit so insmod works when loaded as a .ko */
 module_init(WIFI_init);
 module_exit(WIFI_exit);
-
-#endif
