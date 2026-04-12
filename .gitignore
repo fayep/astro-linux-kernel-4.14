@@ -1,0 +1,28 @@
+# Build output
+*.o
+*.ko
+*.mod.c
+*.mod.o
+*.order
+*.symvers
+*.cmd
+*.d
+.tmp_versions/
+built-in.o
+vmlinux
+vmlinux.o
+System.map
+Module.markers
+modules.builtin
+modules.builtin.modinfo
+compile_commands.json
+.cache/
+.clangd
+
+# Out-of-tree build directories
+/build-*/
+
+# IDE / editor
+.vscode/
+*.swp
+*~

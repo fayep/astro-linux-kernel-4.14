@@ -1,0 +1,7 @@
+config SCALPEL_WIFI
+	tristate "Scalpel WiFi helper (MT6873 gen4m)"
+	depends on SCALPEL && m
+	default n
+	help
+	  Registers wlan_* commands with the Scalpel REPL for step-by-step
+	  MT6873 WiFi bringup without loading wlan_drv_gen4m.ko directly.

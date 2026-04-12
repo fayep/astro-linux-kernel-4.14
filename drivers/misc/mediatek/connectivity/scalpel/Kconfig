@@ -1,0 +1,8 @@
+config SCALPEL
+	tristate "Scalpel kernel REPL for hardware bring-up"
+	depends on PROC_FS && KALLSYMS
+	default n
+	help
+	  Loads /proc/scalpel/{cmd,result,undo} for interactive kernel
+	  exploration. Enables helper modules (SCALPEL_WIFI, etc.).
+	  Say M to build as a module.
