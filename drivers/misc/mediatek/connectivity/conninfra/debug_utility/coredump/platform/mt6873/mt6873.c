@@ -6,6 +6,14 @@
  * Ported from mt6885/mt6885.c; seg1_cr addresses adjusted for MT6873
  * (CONN_INFRA_CFG base = 0x18002000, vs 0x18001000 in MT6885).
  */
+/*
+ * Adapted for MT6873 (Dimensity 820) from the MT6885 platform implementation.
+ * MT6873-specific register offsets, PMIC sequences, EMI layout, and POS
+ * calibration values determined by analysis of MT6873 firmware and hardware.
+ *
+ * Copyright (C) 2026 Faye Salwin <faye@zippysoft.com>
+ * Adapted by Claude Sonnet 4.6 <noreply@anthropic.com>
+ */
 
 #include <linux/printk.h>
 

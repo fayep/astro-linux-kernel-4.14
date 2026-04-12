@@ -5,6 +5,14 @@
  * MT6873 (Dimensity 820) connsyslog EMI layout.
  * Ported from mt6885/mt6885.c; offsets adjusted for MT6873 EMI layout.
  */
+/*
+ * Adapted for MT6873 (Dimensity 820) from the MT6885 platform implementation.
+ * MT6873-specific register offsets, PMIC sequences, EMI layout, and POS
+ * calibration values determined by analysis of MT6873 firmware and hardware.
+ *
+ * Copyright (C) 2026 Faye Salwin <faye@zippysoft.com>
+ * Adapted by Claude Sonnet 4.6 <noreply@anthropic.com>
+ */
 
 #include <linux/printk.h>
 

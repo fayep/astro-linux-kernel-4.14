@@ -11,6 +11,15 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
  * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
+/*
+ * Adapted for MT6873 (Dimensity 820) from the MT6885 platform implementation.
+ * MT6873-specific register offsets, PMIC sequences, EMI layout, and POS
+ * calibration values determined by analysis of MT6873 firmware and hardware.
+ *
+ * Copyright (C) 2026 Faye Salwin <faye@zippysoft.com>
+ * Adapted by Claude Sonnet 4.6 <noreply@anthropic.com>
+ */
+
 /*! \file
 *    \brief  Declaration of library functions
 *
