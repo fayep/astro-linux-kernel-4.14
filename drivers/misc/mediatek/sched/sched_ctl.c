@@ -19,6 +19,7 @@
 #include <linux/sched/task.h>
 #include <uapi/linux/sched/types.h>
 #include <trace/events/sched.h>
+#include <soc/oplus/system/oplus_project.h>
 
 #include "rq_stats.h"
 #include "sched_ctl.h"
@@ -32,6 +33,10 @@
 #ifdef CONFIG_MACH_MT6873
 #include "mtk_devinfo.h"
 #endif
+
+#ifdef OPLUS_FEATURE_SCHED_ASSIST
+#include <linux/sched_assist/sched_assist_common.h>
+#endif /* OPLUS_FEATURE_SCHED_ASSIST */
 
 #define SCHED_HINT_THROTTLE_NSEC 10000000 /* 10ms for throttle */
 
@@ -68,6 +73,8 @@ static DEFINE_SPINLOCK(status_lock);
 static struct kobj_attribute sched_boost_attr;
 static struct kobj_attribute sched_cpu_prefer_attr;
 #endif
+
+static int sched_ramup_factor; /*0 means disable (min:1%,max 100%)*/
 
 static int sched_hint_status(int util, int cap)
 {
@@ -277,6 +284,40 @@ static struct kobj_attribute sched_walt_info_attr =
 __ATTR(walt_debug, 0600 /* S_IWUSR | S_IRUSR */,
 			show_walt_info, store_walt_info);
 
+
+static ssize_t store_sched_forked_ramup_factor(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int val = 0;
+
+	if (sscanf(buf, "%iu", &val) != 0) {
+		if (val >= 0 && val <= 100)
+			sched_ramup_factor = val;
+	}
+
+	return count;
+}
+
+static ssize_t show_sched_forked_ramup_factor(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	unsigned int len = 0;
+	unsigned int max_len = 4096;
+
+	len += snprintf(buf, max_len, "%d\n", sched_ramup_factor);
+	return len;
+}
+
+int sched_forked_ramup_factor(void)
+{
+
+	return sched_ramup_factor;
+}
+
+static struct kobj_attribute sched_forked_ramup_factor_attr =
+__ATTR(sched_forked_ramup_factor, 0644, show_sched_forked_ramup_factor,
+		store_sched_forked_ramup_factor);
+
 static struct attribute *sched_attrs[] = {
 	&sched_info_attr.attr,
 	&sched_load_thresh_attr.attr,
@@ -289,6 +330,7 @@ static struct attribute *sched_attrs[] = {
 	&sched_iso_attr.attr,
 	&set_sched_iso_attr.attr,
 	&set_sched_deiso_attr.attr,
+	&sched_forked_ramup_factor_attr.attr,
 	NULL,
 };
 
@@ -366,7 +408,8 @@ err:
 late_initcall(sched_hint_init);
 
 #ifdef CONFIG_MTK_SCHED_BOOST
-static int sched_boost_type = SCHED_NO_BOOST;
+//OPLUS_FEATURE_SCHED_ASSIST remove static
+/*static*/ int sched_boost_type = SCHED_NO_BOOST;
 
 inline int valid_cpu_prefer(int task_prefer)
 {
@@ -573,7 +616,9 @@ void __init init_efuse_info(void)
 	efuse_aware_big_thermal = (get_devinfo_with_index(7) & 0xFF) == 0x30;
 }
 #endif
-
+#ifdef CONFIG_MTK_SCHED_BOOST
+extern oplus_task_sched_boost(struct task_struct *p, int *task_prefer);
+#endif
 int select_task_prefer_cpu(struct task_struct *p, int new_cpu)
 {
 	int task_prefer;
@@ -588,7 +633,15 @@ int select_task_prefer_cpu(struct task_struct *p, int new_cpu)
 #endif
 
 	task_prefer = cpu_prefer(p);
-
+#ifdef OPLUS_FEATURE_SCHED_ASSIST
+	if(task_prefer == SCHED_PREFER_LITTLE && (test_task_ux(p) || is_sf(p)) && sysctl_sched_assist_enabled && (sched_assist_scene(SA_SLIDE)|| sched_assist_scene(SA_INPUT) || sched_assist_scene(SA_LAUNCHER_SI) || sched_assist_scene(SA_ANIM))){
+		task_prefer = SCHED_PREFER_NONE;
+		p->cpu_prefer = SCHED_PREFER_NONE;
+	}
+#endif /* OPLUS_FEATURE_SCHED_ASSIST */
+#ifdef CONFIG_MTK_SCHED_BOOST //OPLUS_FEATURE_SCHED_ASSIST
+	oplus_task_sched_boost(p, &task_prefer);
+#endif
 	if (!hinted_cpu_prefer(task_prefer))
 		goto out;
 
@@ -598,8 +651,18 @@ int select_task_prefer_cpu(struct task_struct *p, int new_cpu)
 	}
 
 	for (i = 0; i < domain_cnt; i++) {
+#ifdef OPLUS_FEATURE_SCHED_ASSIST
+		if (task_prefer == SCHED_PREFER_BIG)
+			iter_domain = domain_cnt - i - 1;
+		else if (task_prefer == SCHED_PREFER_MEDIUM)
+			iter_domain = (i < domain_cnt -1) ? i + 1 : 0;
+		else
+			iter_domain = i;
+#else
 		iter_domain = (task_prefer == SCHED_PREFER_BIG) ?
 				domain_cnt-i-1 : i;
+#endif /* OPLUS_FEATURE_SCHED_ASSIST */
+
 		domain = tmp_domain[iter_domain];
 
 #ifdef CONFIG_MTK_TASK_TURBO
@@ -608,14 +671,15 @@ int select_task_prefer_cpu(struct task_struct *p, int new_cpu)
 			break;
 #endif
 
-		if (cpumask_test_cpu(new_cpu, &domain->possible_cpus))
+		if (cpumask_test_cpu(new_cpu, &domain->possible_cpus) && !cpu_isolated(new_cpu))
 			goto out;
 
 		for_each_cpu(iter_cpu, &domain->possible_cpus) {
 
 			/* tsk with prefer idle to find bigger idle cpu */
 			if (!cpu_online(iter_cpu) ||
-				!cpumask_test_cpu(iter_cpu, tsk_cpus_allow))
+				!cpumask_test_cpu(iter_cpu, tsk_cpus_allow) ||
+				cpu_isolated(iter_cpu))
 				continue;
 
 			/* favoring tasks that prefer idle cpus
@@ -695,6 +759,13 @@ int set_sched_boost(unsigned int val)
 	if (sched_boost_type == val)
 		return 0;
 
+#ifndef CONFIG_OPLUS_ALLBOOST_OPT
+	if( !(is_project(20817) || is_project(20827) || is_project(20831))){
+		#define CAMERASERVER_UID 1047
+		if (val == SCHED_ALL_BOOST && (task_uid(current).val != CAMERASERVER_UID))
+		return 0;
+        }
+#endif
 	mutex_lock(&sched_boost_mutex);
 	/* back to original setting*/
 	if (sched_boost_type == SCHED_ALL_BOOST)
@@ -717,8 +788,11 @@ int set_sched_boost(unsigned int val)
 
 		if (val == SCHED_ALL_BOOST)
 			sched_scheduler_switch(SCHED_HMP_LB);
-		else if (val == SCHED_FG_BOOST)
-			sched_set_boost_fg();
+		else if (val == SCHED_FG_BOOST) {
+			//OPLUS_FEATURE_SCHED_ASSIST
+			//In MTK platform,we use oplus_task_sched_boost
+			//sched_set_boost_fg();
+		}
 	}
 	printk_deferred("[name:sched_boost&] sched boost: set %d\n",
 			sched_boost_type);
@@ -875,8 +949,13 @@ int sched_walt_enable(int user, int en)
 	}
 
 #ifdef CONFIG_SCHED_WALT
+#ifdef OPLUS_FEATURE_SCHED_ASSIST
+	sysctl_sched_use_walt_cpu_util  = 0;
+	sysctl_sched_use_walt_task_util = 0;
+#else /* OPLUS_FEATURE_SCHED_ASSIST */
 	sysctl_sched_use_walt_cpu_util  = walted;
 	sysctl_sched_use_walt_task_util = walted;
+#endif /* OPLUS_FEATURE_SCHED_ASSIST */
 	trace_sched_ctl_walt(user_mask, walted);
 #endif
 

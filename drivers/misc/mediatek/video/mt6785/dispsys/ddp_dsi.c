@@ -72,7 +72,7 @@ enum MIPITX_PAD_VALUE {
 				DISP_REG_CMDQ_POLLING(cmdq, addr, value, mask)
 #define DSI_INREG32(type, addr) INREG32(addr)
 #define DSI_READREG32(type, dst, src) mt_reg_sync_writel(INREG32(src), dst)
-
+unsigned int test = 1;
 static int dsi_reg_op_debug;
 #ifdef CONFIG_MTK_MT6382_BDG
 unsigned int data_phy_cycle;
@@ -139,7 +139,7 @@ do {							\
 #define MIPITX_OUTREG32(addr, val)			\
 do {							\
 	if (dsi_reg_op_debug) {				\
-		DISPMSG("[mipitx/wreg]0x%08x=0x%08x\n", (void *)addr, val); \
+		DDPMSG("[mipitx/wreg]%p=0x%08x\n", (void *)addr, val); \
 	}						\
 	mt_reg_sync_writel(val, addr);			\
 } while (0)
@@ -202,7 +202,11 @@ unsigned long DSI_PHY_REG[DSI_INTERFACE_NUM];
 struct DSI_CMDQ_REGS *DSI_CMDQ_REG[DSI_INTERFACE_NUM];
 struct DSI_VM_CMDQ_REGS *DSI_VM_CMD_REG[DSI_INTERFACE_NUM];
 unsigned int deskew_done;
-
+#ifdef OPLUS_BUG_STABILITY
+struct DSI_VM_CMDQ_REGS *DSI_VM_CMD_REG_10_1C[DSI_INTERFACE_NUM];
+struct DSI_VM_CMDQ_REGS *DSI_VM_CMD_REG_20_2C[DSI_INTERFACE_NUM];
+struct DSI_VM_CMDQ_REGS *DSI_VM_CMD_REG_30_3C[DSI_INTERFACE_NUM];
+#endif /* OPLUS_BUG_STABILITY */
 static int mipi_clk_change_sta;
 static int dsi_currect_mode;
 static int dsi_force_config;
@@ -222,6 +226,14 @@ unsigned int data_lane2[2] = { 0 }; /* MIPITX_DSI_DATA_LANE2 */
 unsigned int data_lane3[2] = { 0 }; /* MIPITX_DSI_DATA_LANE3 */
 
 unsigned int mipitx_impedance_backup[50];
+//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+extern bool oplus_display_aod_ramless_support;
+extern int disp_lcm_set_aod_cv_mode(struct disp_lcm_handle *plcm, void *handle, unsigned int mode);
+//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
+
+/* #ifdef OPLUS_BUG_STABILITY */
+extern int primary_display_set_safe_mode(unsigned int level);
+/* #endif */ /* OPLUS_BUG_STABILITY */
 
 static void backup_mipitx_impedance(void)
 {
@@ -394,13 +406,13 @@ enum DSI_STATUS DSI_DumpRegisters(enum DISP_MODULE_ENUM module, int level)
 				unsigned int DSI_DBG7_Status =
 					(INREG32(dsi_base_addr + 0x164)) & 0xff;
 
-				DISPINFO("DSI%d state7(vdo mode):%s\n",
+				DDPDUMP("DSI%d state7(vdo mode):%s\n",
 					i, _dsi_vdo_mode_parse_state(
 							DSI_DBG7_Status));
 			}
 			DSI_DBG8_Status = (INREG32(dsi_base_addr + 0x168)) &
 									0x3fff;
-			DISPINFO("DSI%d state8 WORD_COUNTER(cmd mode):%u\n",
+			DDPDUMP("DSI%d state8 WORD_COUNTER(cmd mode):%u\n",
 				i, DSI_DBG8_Status);
 			DSI_DBG9_Status = (INREG32(dsi_base_addr + 0x16C)) &
 								0x3fffff;
@@ -499,7 +511,8 @@ static void _DSI_INTERNAL_IRQ_Handler(enum DISP_MODULE_ENUM module,
 #if 0
 	struct DSI_TXRX_CTRL_REG txrx_ctrl;
 #endif
-
+	mmprofile_log_ex(ddp_mmp_get_events()->DSI_IRQ[i],
+			 MMPROFILE_FLAG_PULSE, param, i);
 	i = DSI_MODULE_to_ID(module);
 	status = *(struct DSI_INT_STATUS_REG *)(&param);
 
@@ -524,12 +537,24 @@ static void _DSI_INTERNAL_IRQ_Handler(enum DISP_MODULE_ENUM module,
 
 	if (status.BUFFER_UNDERRUN_INT_EN) {
 		DDP_PR_ERR("%s:buffer underrun\n", ddp_get_module_name(module));
-		primary_display_diagnose(__func__, __LINE__);
+		DISPMSG("dsi buffer underrun\n");
+		if (test) {
+			primary_display_diagnose(__func__, __LINE__);
+			test = 0;
+		}
 	}
 
 	if (status.INP_UNFINISH_INT_EN)
 		DDP_PR_ERR("%s:input relay unfinish\n",
 			   ddp_get_module_name(module));
+	/* #ifdef OPLUS_FEATURE_RAMLESS_AOD */
+	if (oplus_display_aod_ramless_support) {
+		if (!primary_display_is_video_mode()) {
+			if (status.FRAME_DONE_INT_EN)
+			    DISPCHECK("%s:==DSI EOF\n", __func__);
+		}
+	}
+	/* #endif */ /* OPLUS_FEATURE_RAMLESS_AOD */
 }
 
 enum DSI_STATUS DSI_Reset(enum DISP_MODULE_ENUM module,
@@ -547,7 +572,6 @@ enum DSI_STATUS DSI_Reset(enum DISP_MODULE_ENUM module,
 
 	return DSI_STATUS_OK;
 }
-
 enum DSI_STATUS DSI_Stop(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq)
 {
@@ -670,11 +694,11 @@ void DSI_enter_ULPS(enum DISP_MODULE_ENUM module)
 
 		DSI_OUTREGBIT(NULL, struct DSI_PHY_LD0CON_REG,
 			      DSI_REG[i]->DSI_PHY_LD0CON, Lx_ULPM_AS_L0, 1);
-		DSI_OUTREGBIT(NULL, struct DSI_PHY_LD0CON_REG,
-			DSI_REG[i]->DSI_PHY_LD0CON, L0_ULPM_EN, 1);
 		DSI_OUTREGBIT(NULL, struct DSI_PHY_LCCON_REG,
 			DSI_REG[i]->DSI_PHY_LCCON, LC_ULPM_EN, 1);
-
+		udelay(1);
+		DSI_OUTREGBIT(NULL, struct DSI_PHY_LD0CON_REG,
+			DSI_REG[i]->DSI_PHY_LD0CON, L0_ULPM_EN, 1);
 		waitq = &(_dsi_context[i].sleep_in_done_wq);
 		ret = wait_event_timeout(waitq->wq,
 					 atomic_read(&(waitq->condition)),
@@ -685,7 +709,6 @@ void DSI_enter_ULPS(enum DISP_MODULE_ENUM module)
 			DSI_DumpRegisters(module, 1);
 			DSI_Reset(module, NULL);
 		}
-
 		DSI_OUTREGBIT(NULL, struct DSI_INT_ENABLE_REG,
 			      DSI_REG[i]->DSI_INTEN, SLEEPIN_ULPS_INT_EN, 0);
 	}
@@ -710,9 +733,7 @@ void DSI_exit_ULPS(enum DISP_MODULE_ENUM module)
 	unsigned int data_rate = _dsi_context[i].dsi_params.data_rate != 0 ?
 			_dsi_context[i].dsi_params.data_rate :
 			_dsi_context[i].dsi_params.PLL_CLOCK * 2;
-
 	DISPFUNC();
-
 	/*for mipi hopping*/
 	if (mipi_clk_change_sta) {
 		data_rate = _dsi_context[i].dsi_params.data_rate_dyn != 0 ?
@@ -735,12 +756,6 @@ void DSI_exit_ULPS(enum DISP_MODULE_ENUM module)
 		DSI_OUTREGBIT(NULL, struct DSI_INT_ENABLE_REG,
 			      DSI_REG[i]->DSI_INTEN, SLEEPOUT_DONE, 1);
 
-		DSI_OUTREGBIT(NULL, struct DSI_MODE_CTRL_REG,
-			DSI_REG[i]->DSI_MODE_CTRL, SLEEP_MODE, 1);
-		DSI_OUTREGBIT(NULL, struct DSI_TIME_CON0_REG,
-			DSI_REG[i]->DSI_TIME_CON0,
-			UPLS_WAKEUP_PRD, wake_up_prd);
-
 		switch (_dsi_context[i].dsi_params.LANE_NUM) {
 		case LCM_ONE_LANE:
 			lane_num_bitvalue = 0x1;
@@ -761,7 +776,11 @@ void DSI_exit_ULPS(enum DISP_MODULE_ENUM module)
 		DSI_OUTREGBIT(NULL, struct DSI_TXRX_CTRL_REG,
 			      DSI_REG[i]->DSI_TXRX_CTRL, LANE_NUM,
 			      lane_num_bitvalue);
-
+		DSI_OUTREGBIT(NULL, struct DSI_MODE_CTRL_REG,
+			DSI_REG[i]->DSI_MODE_CTRL, SLEEP_MODE, 1);
+		DSI_OUTREGBIT(NULL, struct DSI_TIME_CON0_REG,
+			DSI_REG[i]->DSI_TIME_CON0,
+			UPLS_WAKEUP_PRD, wake_up_prd);
 		DSI_OUTREGBIT(NULL, struct DSI_START_REG, DSI_REG[i]->DSI_START,
 			      SLEEPOUT_START, 0);
 		DSI_OUTREGBIT(NULL, struct DSI_START_REG, DSI_REG[i]->DSI_START,
@@ -873,7 +892,6 @@ static void _dsi_wait_not_busy_(enum DISP_MODULE_ENUM module,
 		udelay(1);
 	}
 }
-
 static void dsi_wait_not_busy(enum DISP_MODULE_ENUM module,
 			      struct cmdqRecStruct *cmdq)
 {
@@ -904,9 +922,15 @@ enum DSI_STATUS DSI_BIST_Pattern_Test(enum DISP_MODULE_ENUM module,
 		if (enable) {
 			DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_BIST_PATTERN,
 				     color);
+#if 0
 			DSI_OUTREGBIT(cmdq, struct DSI_BIST_CON_REG,
 				      DSI_REG[i]->DSI_BIST_CON,
 				      SELF_PAT_PRE_MODE, 1);
+#endif
+			DSI_OUTREGBIT(cmdq, struct DSI_BIST_CON_REG,
+				      DSI_REG[i]->DSI_BIST_CON,
+				      SELF_PAT_POST_MODE, 1);
+
 
 			if (_is_lcm_cmd_mode(module)) {
 				struct DSI_T0_INS t0;
@@ -931,11 +955,11 @@ enum DSI_STATUS DSI_BIST_Pattern_Test(enum DISP_MODULE_ENUM module,
 			 * pattern bit, do not start dsi here
 			 */
 			DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_BIST_CON, 0x00);
+			DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_BIST_CON, 0x00);
 		}
 	}
 	return DSI_STATUS_OK;
 }
-
 #ifdef CONFIG_MTK_MT6382_BDG
 void DSI_DPHY_Calc_VDO_Timing_with_DSC(enum DISP_MODULE_ENUM module,
 		struct LCM_DSI_PARAMS *dsi_params)
@@ -947,9 +971,41 @@ void DSI_DPHY_Calc_VDO_Timing_with_DSC(enum DISP_MODULE_ENUM module,
 	unsigned int t_hfp, t_hbp, t_hsa;
 	unsigned int t_hbllp, ps_wc, ap_tx_total_word_cnt_no_hfp_wc, ap_tx_total_word_cnt;
 	unsigned int ap_tx_line_cycle, ap_tx_cycle_time;
+	struct dfps_info *dfps_params = NULL;
 
 	DISPFUNCSTART();
+#ifdef CONFIG_MTK_HIGH_FRAME_RATE
+	/*if not power on scenario
+	 * if disp_fps !=0 means dynfps happen
+	 */
+	if (_dsi_context[i].disp_fps) {
+		int j;
 
+		for (j = 0; j < dsi_params->dfps_num; j++) {
+			if ((dsi_params->dfps_params)[j].fps ==
+				_dsi_context[i].disp_fps) {
+				dfps_params =
+				&((dsi_params->dfps_params)[j]);
+				DISPMSG("%s,disp_fps=%d\n",
+				__func__, _dsi_context[i].disp_fps);
+				break;
+			}
+		}
+	}
+#endif
+	t_vsa = (dfps_params) ? ((dfps_params->vertical_sync_active) ?
+			dfps_params->vertical_sync_active :
+			dsi_params->vertical_sync_active) :
+		dsi_params->vertical_sync_active;
+	t_vbp = (dfps_params) ? ((dfps_params->vertical_backporch) ?
+			dfps_params->vertical_backporch :
+			dsi_params->vertical_backporch) :
+		dsi_params->vertical_backporch;
+	t_vfp = (dfps_params) ? ((dfps_params->vertical_frontporch) ?
+			dfps_params->vertical_frontporch :
+			dsi_params->vertical_frontporch) :
+		dsi_params->vertical_frontporch;
+#if 0
 	t_vfp = (mipi_clk_change_sta) ?
 		(dsi_params->vertical_frontporch_dyn == 0 ?
 		 dsi_params->vertical_frontporch :
@@ -965,7 +1021,6 @@ void DSI_DPHY_Calc_VDO_Timing_with_DSC(enum DISP_MODULE_ENUM module,
 		 dsi_params->vertical_sync_active :
 		 dsi_params->vertical_sync_active_dyn) :
 		dsi_params->vertical_sync_active;
-#if 0
 	t_hbp = (mipi_clk_change_sta) ?
 		(dsi_params->horizontal_backporch_dyn == 0 ?
 		 dsi_params->horizontal_backporch :
@@ -1036,7 +1091,10 @@ void DSI_DPHY_Calc_VDO_Timing_with_DSC(enum DISP_MODULE_ENUM module,
 			data_phy_cycle * lanes;
 		break;
 	}
-	t_hfp = ap_tx_total_word_cnt - ap_tx_total_word_cnt_no_hfp_wc;
+	if (dsi_params->ap_data_rate)
+		t_hfp = 88;
+	else
+		t_hfp = ap_tx_total_word_cnt - ap_tx_total_word_cnt_no_hfp_wc;
 	DISPINFO(
 		"[DISP]-kernel-%s, ps_wc=%d, get_bdg_line_cycle=%d, ap_tx_total_word_cnt=%d, data_phy_cycle=%d, ap_tx_total_word_cnt_no_hfp_wc=%d\n",
 		__func__, ps_wc, get_bdg_line_cycle(), ap_tx_total_word_cnt, data_phy_cycle,
@@ -1094,7 +1152,6 @@ void DSI_DPHY_Calc_VDO_Timing_with_DSC(enum DISP_MODULE_ENUM module,
 	}
 }
 #endif
-
 void DSI_DPHY_Calc_VDO_Timing(enum DISP_MODULE_ENUM module,
 		struct LCM_DSI_PARAMS *dsi_params)
 {
@@ -1108,7 +1165,6 @@ void DSI_DPHY_Calc_VDO_Timing(enum DISP_MODULE_ENUM module,
 #endif
 
 	DISPFUNCSTART();
-
 	t_vfp = (mipi_clk_change_sta) ?
 		(dsi_params->vertical_frontporch_dyn == 0 ?
 		 dsi_params->vertical_frontporch :
@@ -1140,7 +1196,6 @@ void DSI_DPHY_Calc_VDO_Timing(enum DISP_MODULE_ENUM module,
 		 dsi_params->horizontal_sync_active :
 		 dsi_params->horizontal_sync_active_dyn) :
 		dsi_params->horizontal_sync_active;
-
 #ifdef CONFIG_MTK_MT6382_BDG
 	switch (dsi_params->data_format.format) {
 	case LCM_DSI_FORMAT_RGB565:
@@ -1230,7 +1285,6 @@ void DSI_DPHY_Calc_VDO_Timing(enum DISP_MODULE_ENUM module,
 	DISPINFO(
 		"[DISP]-kernel-%s, mode=0x%x, t_vsa=%d, t_vbp=%d, t_vfp=%d, t_hsa=%d, t_hbp=%d, t_hfp=%d, t_hbllp=%d\n",
 		__func__, dsi_params->mode, t_vsa, t_vbp, t_vfp, t_hsa, t_hbp, t_hfp, t_hbllp);
-
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		_dsi_context[i].vsa = t_vsa;
 		_dsi_context[i].vbp = t_vbp;
@@ -1262,7 +1316,6 @@ void DSI_CPHY_Calc_VDO_Timing(enum DISP_MODULE_ENUM module,
 	unsigned int _hfp_dyn, _hbp_dyn, _hsa_dyn;
 
 	DISPFUNC();
-
 #ifdef CONFIG_MTK_HIGH_FRAME_RATE
 	/*DynFPS get current fps info*/
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
@@ -1494,7 +1547,6 @@ void DSI_Calc_VDO_Timing(enum DISP_MODULE_ENUM module,
 		}
 	}
 }
-
 #ifdef CONFIG_MTK_MT6382_BDG
 static void DSI_send_cmd_cmd(struct cmdqRecStruct *cmdq,
 		enum DISP_MODULE_ENUM module,
@@ -1522,7 +1574,6 @@ int ddp_dsi_porch_setting(enum DISP_MODULE_ENUM module, void *handle,
 			  enum DSI_PORCH_TYPE type, unsigned int value)
 {
 	int i, ret = 0;
-
 	DISPFUNC();
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		if (type == DSI_VFP) {
@@ -1533,6 +1584,7 @@ int ddp_dsi_porch_setting(enum DISP_MODULE_ENUM module, void *handle,
 			if (get_mt6382_init() == 1)
 				ddp_dsi_set_bdg_porch_setting(module, handle, value);
 #endif
+
 		}
 		if (type == DSI_VSA) {
 			DISPINFO("set dsi%d vsa to %d\n", i, value);
@@ -1544,7 +1596,7 @@ int ddp_dsi_porch_setting(enum DISP_MODULE_ENUM module, void *handle,
 		}
 		if (type == DSI_VACT) {
 			DISPINFO("set dsi%d vact to %d\n", i, value);
-			DSI_OUTREG32(handle, &DSI_REG[i]->DSI_VACT_NL, value / line_back_to_LP);
+			DSI_OUTREG32(handle, &DSI_REG[i]->DSI_VACT_NL, value/line_back_to_LP);
 		}
 		if (type == DSI_HFP) {
 			DISPINFO("set dsi%d hfp to %d\n", i, value);
@@ -1657,7 +1709,6 @@ void DSI_Config_VDO_Timing(enum DISP_MODULE_ENUM module,
 		struct cmdqRecStruct *cmdq, struct LCM_DSI_PARAMS *dsi_params)
 {
 	int i = 0;
-
 	DISPFUNC();
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_VSA_NL,
@@ -1668,6 +1719,7 @@ void DSI_Config_VDO_Timing(enum DISP_MODULE_ENUM module,
 				_dsi_context[i].vfp);
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_VACT_NL,
 				dsi_params->vertical_active_line / line_back_to_LP);
+
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_HSA_WC,
 				_dsi_context[i].hsa_byte);
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_HBP_WC,
@@ -1684,16 +1736,17 @@ DSI_PS_Control(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 	       struct LCM_DSI_PARAMS *dsi_params, int w, int h)
 {
 	int i = 0;
+	int dsi_ps = 0;
 	unsigned int ps_sel_bitvalue = 0;
 	unsigned int ps_wc_adjust = 0;
 	unsigned int ps_wc = 0;
 	unsigned int value = 0, mask = 0;
-
 	DISPFUNCSTART();
 	/* TODO: parameter checking */
-	ASSERT((int)(dsi_params->PS) <= (int)PACKED_PS_18BIT_RGB666);
+	dsi_ps = (int)(dsi_params->PS);
+	ASSERT(dsi_ps <= (int)PACKED_PS_18BIT_RGB666);
 
-	if ((int)(dsi_params->PS) > (int)(LOOSELY_PS_24BIT_RGB666))
+	if (dsi_ps > (int)(LOOSELY_PS_24BIT_RGB666))
 		ps_sel_bitvalue = (5 - dsi_params->PS);
 	else
 		ps_sel_bitvalue = dsi_params->PS;
@@ -1738,6 +1791,7 @@ DSI_PS_Control(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 		SET_VAL_MASK(value, mask, ps_wc * line_back_to_LP, FLD_DSI_PS_WC);
 		SET_VAL_MASK(value, mask, ps_sel_bitvalue, FLD_DSI_PS_SEL);
 		DISP_REG_MASK(cmdq, &DSI_REG[i]->DSI_PSCTRL, value, mask);
+
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_SIZE_CON,
 			(h / line_back_to_LP) << 16 | (w * line_back_to_LP));
 	}
@@ -2089,7 +2143,6 @@ static void DSI_DPHY_clk_setting(enum DISP_MODULE_ENUM module,
 					PAD_D3P_V, PAD_CKP_V, PAD_CKP_V};
 
 	DISPFUNCSTART();
-
 #ifdef CONFIG_MTK_MT6382_BDG
 	dsi_params->data_rate = get_ap_data_rate();
 	dsi_params->data_rate_dyn = get_ap_dyn_data_rate(1);
@@ -2100,15 +2153,12 @@ static void DSI_DPHY_clk_setting(enum DISP_MODULE_ENUM module,
 	DISPINFO("%s, mipi_clk_change_sta=%d, data_rate=%d, PLL_CLOCK=%d, data_rate_dyn=%d\n",
 			__func__, mipi_clk_change_sta, dsi_params->data_rate,
 			dsi_params->PLL_CLOCK, dsi_params->data_rate_dyn);
-
 	data_Rate = (mipi_clk_change_sta == 0) ?
 		dsi_params->data_rate : dsi_params->data_rate_dyn;
 	pll_clock = (mipi_clk_change_sta == 0) ?
 		dsi_params->PLL_CLOCK : dsi_params->PLL_CLOCK_dyn;
 	data_Rate = data_Rate != 0 ? data_Rate : pll_clock * 2;
-
 	DISPINFO("%s, data_Rate=%d, line_back_to_LP=%d\n", __func__, data_Rate, line_back_to_LP);
-
 	/* DPHY SETTING */
 
 	/* MIPITX lane swap setting */
@@ -2328,7 +2378,7 @@ static void DSI_DPHY_clk_setting(enum DISP_MODULE_ENUM module,
 					 FLD_RG_DSI_PLL_SDM_SSC_DELTA1,
 					 pdelta1);
 			DISPINFO(
-				"%s, PLL config:data_rate=%d,pcw_ratio=%d, delta1=%d,pdelta1=0x%x\n",
+				"%S,PLL config:data_rate=%d,pcw_ratio=%d, delta1=%d,pdelta1=0x%x\n",
 				__func__, data_Rate, pcw_ratio, delta1, pdelta1);
 		}
 	}
@@ -2358,7 +2408,6 @@ static void _DSI_PHY_clk_setting(enum DISP_MODULE_ENUM module,
 				 struct LCM_DSI_PARAMS *dsi_params)
 {
 	int i = 0;
-
 	DISPFUNC();
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		if (_dsi_context[i].dsi_params.IsCphy)
@@ -2643,7 +2692,6 @@ static void _dsi_phy_clk_setting_gce(enum DISP_MODULE_ENUM module,
 			mdelay(1);
 	}
 }
-
 #ifdef CONFIG_MTK_MT6382_BDG
 void set_deskew_status(unsigned int value)
 {
@@ -2673,7 +2721,7 @@ void DSI_MIPI_deskew(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq)
 #endif
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_PHY_SYNCON, 0x00aaffff);
 		DSI_OUTREGBIT(cmdq, struct DSI_TIME_CON0_REG,
-			DSI_REG[i]->DSI_TIME_CON0, SKEWCALL_PRD, 6);
+			DSI_REG[i]->DSI_TIME_CON0, SKEWCALL_PRD, 20);
 
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_START, 0);
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_INTSTA, 0x0);
@@ -2726,11 +2774,9 @@ void DSI_MIPI_deskew(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq)
 		DSI_OUTREGBIT(cmdq, struct DSI_PHY_TIMCON2_REG,
 			      DSI_REG[i]->DSI_PHY_TIMECON2, DA_HS_SYNC, 1);
 	}
-	deskew_done == 1;
 	DISPFUNCEND();
 }
 #endif
-
 /* DSI_MIPI_clk_change
  */
 void DSI_MIPI_clk_change(enum DISP_MODULE_ENUM module, void *cmdq, int clk)
@@ -2798,7 +2844,6 @@ void DSI_MIPI_clk_change(enum DISP_MODULE_ENUM module, void *cmdq, int clk)
 		}
 	}
 }
-
 void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq, struct LCM_DSI_PARAMS *dsi_params);
 
@@ -2992,6 +3037,11 @@ int mipi_clk_change(enum DISP_MODULE_ENUM module, int en)
 		DISP_PR_ERR("%s:Fail to create cmdq handle\n", __func__);
 		return -1;
 	}
+	/* #ifdef OPLUS_BUG_STABILITY */
+	if (oplus_display_aod_ramless_support) {
+		primary_display_set_safe_mode(0);
+	}
+	/* #endif */ /* OPLUS_BUG_STABILITY */
 	cmdqRecReset(handle);
 #endif
 
@@ -3041,6 +3091,11 @@ int mipi_clk_change(enum DISP_MODULE_ENUM module, int en)
 
 	cmdqRecFlush(handle);
 	cmdqRecDestroy(handle);
+	/* #ifdef OPLUS_BUG_STABILITY */
+	if (oplus_display_aod_ramless_support) {
+		primary_display_set_safe_mode(1);
+	}
+	/* #endif */ /* OPLUS_BUG_STABILITY */
 
 	DISPMSG("%s,mipi_clk_change_sta=%d done\n",
 			__func__, mipi_clk_change_sta);
@@ -3101,7 +3156,6 @@ void DSI_DPHY_clk_switch(enum DISP_MODULE_ENUM module,
 
 	/* can't use cmdq for this */
 	ASSERT(cmdq == NULL);
-
 	DISPFUNC();
 	if (on) {
 		_DSI_PHY_clk_setting(module, cmdq,
@@ -3204,9 +3258,7 @@ void DSI_DPHY_clk_switch(enum DISP_MODULE_ENUM module,
 void DSI_PHY_clk_switch(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq, int on)
 {
 	int i = 0;
-
 	DISPFUNC();
-
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		if (_dsi_context[i].dsi_params.IsCphy)
 			DSI_CPHY_clk_switch(module, cmdq, on);
@@ -3219,7 +3271,6 @@ void dsi_phy_clk_switch_gce(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq, int on)
 {
 	int i = 0;
-
 	if (on) {
 		_dsi_phy_clk_setting_gce(module, cmdq,
 			&(_dsi_context[i].dsi_params));
@@ -3245,6 +3296,8 @@ void dsi_phy_clk_switch_gce(enum DISP_MODULE_ENUM module,
 			0x3FFF0000);
 	}
 }
+
+
 
 void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq, struct LCM_DSI_PARAMS *dsi_params);
@@ -3369,8 +3422,8 @@ void DSI_CPHY_TIMCONFIG(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq
 	} else {
 		DISPCHECK("[dsi_dsi.c] PLL clock should not be 0!\n");
 		ASSERT(0);
+		return;
 	}
-
 #ifdef CONFIG_MTK_MT6382_BDG
 #define NS_TO_CYCLE(n, c)	((n) / (c) + (((n) % (c)) ? 1 : 0))
 #else
@@ -3562,6 +3615,7 @@ void DSI_DPHY_TIMCONFIG(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq
 	} else {
 		DISP_PR_ERR("[dsi_dsi.c] PLL clock should not be 0!\n");
 		ASSERT(0);
+		return;
 	}
 #ifdef CONFIG_MTK_MT6382_BDG
 #define NS_TO_CYCLE(n, c)	((n) / (c) + (((n) % (c)) ? 1 : 0))
@@ -3634,7 +3688,6 @@ void DSI_DPHY_TIMCONFIG(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq
 	/* clk_post = 96ns+52*UI */
 	timcon3.CLK_HS_POST = NS_TO_CYCLE((96 + 52 * ui), cycle_time);
 #else
-
 	hs_trail_m = 1;
 	hs_trail_n = (dsi_params->HS_TRAIL == 0) ?
 				(NS_TO_CYCLE(((hs_trail_m * 0x4 * ui) + 0x50)
@@ -3702,7 +3755,6 @@ void DSI_DPHY_TIMCONFIG(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq
 	timcon3.CLK_HS_POST = (dsi_params->CLK_HS_POST == 0) ?
 				NS_TO_CYCLE((0x60 + 0x34 * ui), cycle_time) :
 				dsi_params->CLK_HS_POST;
-
 #endif
 #ifdef CONFIG_MTK_MT6382_BDG
 	data_phy_cycle = (timcon1.DA_HS_EXIT + 1) + timcon0.LPX +
@@ -3744,9 +3796,17 @@ void DSI_DPHY_TIMCONFIG(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq
 		    REG_FLD_VAL(FLD_CLK_HS_POST, timcon3.CLK_HS_POST) +
 		    REG_FLD_VAL(FLD_CLK_HS_EXIT, timcon3.CLK_HS_EXIT);
 		DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_PHY_TIMECON3, value);
-
+#ifdef CONFIG_MTK_MT6382_BDG
+		if (dsi_params->ap_data_rate) {
+			DISPMSG("%s, need special timing\n", __func__);
+			DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_PHY_TIMECON0, 0x151f0f14);
+			DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_PHY_TIMECON1, 0x24641e50);
+			DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_PHY_TIMECON2, 0x1d850103);
+			DSI_OUTREG32(cmdq, &DSI_REG[i]->DSI_PHY_TIMECON3, 0x00282017);
+		}
+#endif
 		DISPINFO(
-		"%s, PHY_TIMECON0=0x%08x,PHY_TIMECON1=0x%08x,PHY_TIMECON2=0x%08x,PHY_TIMECON3=0x%08x\n",
+			"%s, PHY_TIMECON0=0x%08x,PHY_TIMECON1=0x%08x,PHY_TIMECON2=0x%08x,PHY_TIMECON3=0x%08x\n",
 			__func__,
 			INREG32(&DSI_REG[i]->DSI_PHY_TIMECON0),
 			INREG32(&DSI_REG[i]->DSI_PHY_TIMECON1),
@@ -3760,12 +3820,14 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 {
 	int i = 0;
 	DISPFUNCSTART();
+	DDPDUMP("===>DSI_PHY_TIMCONFIG \n");
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		if (_dsi_context[i].dsi_params.IsCphy)
 			DSI_CPHY_TIMCONFIG(module, cmdq, dsi_params);
 		else
 			DSI_DPHY_TIMCONFIG(module, cmdq, dsi_params);
 	}
+	DDPDUMP("<===DSI_PHY_TIMCONFIG \n");
 }
 
 int DSI_enable_checksum(enum DISP_MODULE_ENUM module,
@@ -3809,6 +3871,8 @@ void DSI_Set_VM_CMD(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq)
 				      DSI_REG[i]->DSI_VM_CMD_CON, TS_VFP_EN, 1);
 			DSI_OUTREGBIT(cmdq, struct DSI_VM_CMD_CON_REG,
 				      DSI_REG[i]->DSI_VM_CMD_CON, VM_CMD_EN, 1);
+
+			DDPMSG("%s\n", __func__);
 		}
 	} else {
 		DSI_OUTREGBIT(cmdq, struct DSI_VM_CMD_CON_REG,
@@ -3919,7 +3983,14 @@ static int process_packet(int recv_data_offset,
 	/* 0x1c: dcs long read response */
 	/* 0x21: dcs short read response(1 byte return) */
 	/* 0x22: dcs short read response(2 byte return) */
+	#ifndef OPLUS_BUG_STABILITY
+	/*
+	 * modify for 19357 ramless oled
+	 */
 	if (packet_type == 0x1A || packet_type == 0x1C) {
+	#else /* OPLUS_BUG_STABILITY */
+	if (packet_type == 0x1A || packet_type == 0x1C || oplus_display_aod_ramless_support) {
+	#endif /* OPLUS_BUG_STABILITY */
 		*recv_data_cnt = read_data[0].byte1 + read_data[0].byte2 * 16;
 		if (*recv_data_cnt > 10) {
 			DISPCHECK("read long pkt data > 4 bytes:%d\n",
@@ -4029,7 +4100,6 @@ static void DSI_send_read_cmd(struct cmdqRecStruct *cmdq,
 	/* start DSI */
 	DSI_Start(module, cmdq);
 }
-
 #ifdef CONFIG_MTK_MT6382_BDG
 static void DSI_send_read_cmd_via_bdg(struct cmdqRecStruct *cmdq,
 			enum DISP_MODULE_ENUM module, bool hs,
@@ -4063,7 +4133,35 @@ static void DSI_send_read_cmd_via_bdg(struct cmdqRecStruct *cmdq,
 	/* start DSI */
 	DSI_Start(module, cmdq);
 }
+static void DSI_send_read_bdg_reg(struct cmdqRecStruct *cmdq,
+			enum DISP_MODULE_ENUM module, bool hs,
+			UINT8 cmd)
+{
+	int dsi_i = 0;
+	struct DSI_T0_INS t0;
 
+	if (module == DISP_MODULE_DSI0 || module == DISP_MODULE_DSIDUAL)
+		dsi_i = 0;
+	else if (module == DISP_MODULE_DSI1)
+		dsi_i = 1;
+	else
+		return;
+
+	t0.CONFG = 0x04; /* BTA */
+	if (hs)
+		t0.CONFG |= 8;
+	t0.Data_ID = cmd;
+	t0.Data0 = 0;
+	t0.Data1 = 0;
+
+	DSI_OUTREG32(cmdq, &DSI_CMDQ_REG[dsi_i]->data[0],
+			AS_UINT32(&t0));
+	DSI_OUTREG32(cmdq, &DSI_REG[dsi_i]->DSI_CMDQ_SIZE,
+			1);
+
+	/* start DSI */
+	DSI_Start(module, cmdq);
+}
 static void DSI_send_return_size_cmd(struct cmdqRecStruct *cmdq,
 			enum DISP_MODULE_ENUM module, bool hs,
 			UINT8 buffer_size)
@@ -4095,7 +4193,38 @@ static void DSI_send_return_size_cmd(struct cmdqRecStruct *cmdq,
 	/* start DSI */
 	DSI_Start(module, cmdq);
 }
+#ifdef CONFIG_MTK_MT6382_BDG
 
+static void DSI_send_bdg_return_size_cmd(struct cmdqRecStruct *cmdq,
+			enum DISP_MODULE_ENUM module, bool hs,
+			UINT8 buffer_size)
+{
+	int dsi_i = 0;
+	struct DSI_T0_INS t0;
+
+	if (module == DISP_MODULE_DSI0 || module == DISP_MODULE_DSIDUAL)
+		dsi_i = 0;
+	else if (module == DISP_MODULE_DSI1)
+		dsi_i = 1;
+	else
+		return;
+
+	t0.CONFG = 0x00;
+	if (hs)
+		t0.CONFG |= 8;
+	t0.Data_ID = 0x37 | 0x40; /* set max return size */
+	t0.Data0 = buffer_size <= 10 ? buffer_size : 10;
+	t0.Data1 = 0;
+
+	DSI_OUTREG32(cmdq, &DSI_CMDQ_REG[dsi_i]->data[0],
+			AS_UINT32(&t0));
+	DSI_OUTREG32(cmdq, &DSI_REG[dsi_i]->DSI_CMDQ_SIZE,
+			1);
+
+	/* start DSI */
+	DSI_Start(module, cmdq);
+}
+#endif
 /* return value: the data length we got */
 UINT32 DSI_dcs_read_lcm_reg_via_bdg(enum DISP_MODULE_ENUM module,
 			       struct cmdqRecStruct *cmdq, UINT8 cmd,
@@ -4149,7 +4278,7 @@ UINT32 DSI_dcs_read_lcm_reg_via_bdg(enum DISP_MODULE_ENUM module,
 		recv_data_cnt = 0;
 
 		/* 1. wait dsi not busy => can't read if dsi busy */
-		dsi_wait_not_busy(module, NULL);
+		dsi_wait_not_busy(module, cmdq);
 		/* 2. check rd_rdy & cmd_done irq */
 		check_rdrdy_cmddone_irq(cmdq, module);
 		/* 3. Send cmd */
@@ -4163,7 +4292,7 @@ UINT32 DSI_dcs_read_lcm_reg_via_bdg(enum DISP_MODULE_ENUM module,
 			DISPDBG(
 			"DSI Send Fail: dsi wait idle timeout\n");
 			DSI_DumpRegisters(module, 1);
-			DSI_Reset(module, NULL);
+			DSI_Reset(module, cmdq);
 		}
 
 		DSI_send_read_cmd_via_bdg(cmdq, module, 0, cmd);
@@ -4230,7 +4359,7 @@ UINT32 DSI_dcs_read_lcm_reg_via_bdg(enum DISP_MODULE_ENUM module,
 			DISPDBG(
 			"DSI Read Fail: dsi wait cmddone timeout\n");
 			DSI_DumpRegisters(module, 2);
-			DSI_Reset(module, NULL);
+			DSI_Reset(module, cmdq);
 		}
 
 		DISPDBG("DSI read begin i = %d --------------------\n",
@@ -4274,7 +4403,124 @@ UINT32 DSI_dcs_read_lcm_reg_via_bdg(enum DISP_MODULE_ENUM module,
 	return recv_data_cnt;
 }
 #endif
+#ifdef CONFIG_MTK_MT6382_BDG
+unsigned int DSI_dcs_read_bdg_reg(enum DISP_MODULE_ENUM module,
+			       struct cmdqRecStruct *cmdq)
+{
+	int dsi_i = 0;
+	static const long WAIT_TIMEOUT = 2 * HZ; /* 2 sec */
+	long ret;
+	unsigned int timeout, status, value;
+	struct t_condition_wq *waitq;
+	unsigned char intsta[] = {0x10, 0x02, 0x00};//ID 0x0c
 
+	/* illegal parameters */
+	ASSERT(cmdq == NULL);
+	if (cmdq != NULL) {
+		DISPDBG("DSI Read Fail: not support cmdq version\n");
+		return 0;
+	}
+
+	if (module == DISP_MODULE_DSI0 || module == DISP_MODULE_DSIDUAL)
+		dsi_i = 0;
+	else if (module == DISP_MODULE_DSI1)
+		dsi_i = 1;
+	else
+		return 0;
+
+	if (DSI_REG[dsi_i]->DSI_MODE_CTRL.MODE) {
+		/* only cmd mode can read */
+		DISPDBG("DSI Read Fail: DSI Mode is %d\n",
+			 DSI_REG[dsi_i]->DSI_MODE_CTRL.MODE);
+		return 0;
+	}
+
+	DISPFUNCSTART();
+	DSI_OUTREGBIT(cmdq, struct DSI_INT_ENABLE_REG,
+			DSI_REG[dsi_i]->DSI_INTEN, RD_RDY, 1);
+
+	/* 1. wait dsi not busy => can't read if dsi busy */
+	dsi_wait_not_busy(module, cmdq);
+	/* 2. check rd_rdy & cmd_done irq */
+	check_rdrdy_cmddone_irq(cmdq, module);
+	/* 3. Send cmd */
+	DSI_send_bdg_return_size_cmd(cmdq, module, 1, 4);
+
+	ret = wait_event_timeout(_dsi_context[dsi_i].cmddone_wq.wq,
+				 !(DSI_REG[dsi_i]->DSI_INTSTA.BUSY),
+				 WAIT_TIMEOUT);
+	if (ret == 0) {
+		/* wait cmddone timeout */
+		DISPDBG("DSI Send Fail: dsi wait idle timeout\n");
+		DSI_DumpRegisters(module, 1);
+		DSI_Reset(module, cmdq);
+	}
+
+	DSI_send_cmd_cmd(cmdq, DISP_MODULE_DSI0, 1, 0x79,
+			0x0c, 3, intsta, 1); //0x00021000c /* HS+Long Packet */
+
+	DSI_send_read_bdg_reg(cmdq, module, 1, 0x44);
+
+	/*
+	 * the following code is to
+	 * 1: wait read ready
+	 * 2: read data
+	 * 3: ack read ready
+	 * 4: wait for CMDQ_DONE(interrupt handler do this op)
+	 */
+	waitq = &(_dsi_context[dsi_i].read_wq);
+	ret = wait_event_timeout(waitq->wq,
+				 atomic_read(&(waitq->condition)),
+				 WAIT_TIMEOUT);
+	atomic_set(&(waitq->condition), 0);
+	if (ret == 0) {
+		/* wait read ready timeout */
+		DISPDBG("DSI Read Fail: dsi wait read ready timeout\n");
+		DSI_DumpRegisters(module, 2);
+
+		/* do necessary reset here */
+		DSI_OUTREGBIT(cmdq, struct DSI_RACK_REG,
+				DSI_REG[dsi_i]->DSI_RACK, DSI_RACK, 1);
+		DSI_Reset(module, cmdq);
+		DSI_OUTREGBIT(cmdq, struct DSI_INT_ENABLE_REG,
+			      DSI_REG[dsi_i]->DSI_INTEN, RD_RDY, 0);
+		return 0;
+	}
+
+	DSI_OUTREGBIT(cmdq, struct DSI_INT_STATUS_REG,
+			DSI_REG[dsi_i]->DSI_INTSTA, RD_RDY, 0);
+	DSI_OUTREGBIT(cmdq, struct DSI_RACK_REG,
+				DSI_REG[dsi_i]->DSI_RACK, DSI_RACK, 1);
+	timeout = 5000;
+	while (timeout) {
+		status = DSI_INREG32(struct DSI_INT_STATUS_REG,
+							&DSI_REG[dsi_i]->DSI_INTSTA);
+//		DISPMSG("%s, timeout=%d, status=0x%x\n", __func__, timeout, status);
+
+		if ((status & 0x80000000) == 0)
+			break;
+
+		DSI_OUTREGBIT(cmdq, struct DSI_RACK_REG,
+				DSI_REG[dsi_i]->DSI_RACK, DSI_RACK, 1);
+		udelay(2);
+		timeout--;
+	}
+
+	if (timeout == 0) {
+		/* wait cmddone timeout */
+		DISPDBG("DSI Read Fail: dsi wait cmddone timeout\n");
+		DSI_DumpRegisters(module, 2);
+		DSI_Reset(module, cmdq);
+	}
+
+	value = AS_UINT32(&DSI_REG[dsi_i]->DSI_RX_DATA1);
+	DISPCHECK("read_data--[1]=0x%08x\n", value);
+
+	DISPFUNCEND();
+	return value;
+}
+
+#endif
 /* return value: the data length we got */
 UINT32 DSI_dcs_read_lcm_reg_v2(enum DISP_MODULE_ENUM module,
 			       struct cmdqRecStruct *cmdq, UINT8 cmd,
@@ -4566,7 +4812,12 @@ static void DSI_send_vm_cmd(struct cmdqRecStruct *cmdq,
 	int dsi_i = 0;
 	unsigned long goto_addr, mask_para, set_para;
 	struct DSI_VM_CMD_CON_REG vm_cmdq;
+	#ifndef OPLUS_BUG_STABILITY
+	/*
+ 	* remove for set reg for more than 16 bytes
+ 	*/
 	struct DSI_VM_CMDQ *vm_data;
+	#endif /* OPLUS_BUG_STABILITY */
 
 	if (module == DISP_MODULE_DSI0 || module == DISP_MODULE_DSIDUAL)
 		dsi_i = 0;
@@ -4574,10 +4825,14 @@ static void DSI_send_vm_cmd(struct cmdqRecStruct *cmdq,
 		dsi_i = 1;
 	else
 		return;
-
 	DISPFUNCSTART();
 	memset(&vm_cmdq, 0, sizeof(struct DSI_VM_CMD_CON_REG));
+	#ifndef OPLUS_BUG_STABILITY
+	/*
+ 	* remove for set reg for more than 16 bytes
+ 	*/
 	vm_data = DSI_VM_CMD_REG[dsi_i]->data;
+	#endif /* OPLUS_BUG_STABILITY */
 	DSI_READREG32(struct DSI_VM_CMD_CON_REG *, &vm_cmdq,
 			      &DSI_REG[dsi_i]->DSI_VM_CMD_CON);
 
@@ -4593,14 +4848,36 @@ static void DSI_send_vm_cmd(struct cmdqRecStruct *cmdq,
 		DSI_OUTREG32(cmdq, &DSI_REG[dsi_i]->DSI_VM_CMD_CON,
 					AS_UINT32(&vm_cmdq));
 
+		#ifndef OPLUS_BUG_STABILITY
+		/*
+ 		* remove for set reg for more than 16 bytes
+ 		*/
 		goto_addr = (unsigned long)(&vm_data[0].byte0);
+		#else
+		goto_addr = (unsigned long)(&DSI_VM_CMD_REG[dsi_i]->data[0].byte0);
+		#endif /* OPLUS_BUG_STABILITY */
 		mask_para = (0xFF << ((goto_addr & 0x3) * 8));
 		set_para = (cmd << ((goto_addr & 0x3) * 8));
 		DSI_MASKREG32(cmdq, goto_addr & (~0x3),
 					mask_para, set_para);
 
 		for (i = 0; i < count; i++) {
+			#ifndef OPLUS_BUG_STABILITY
+			/*
+ 			* remove for set reg for more than 16 bytes
+ 			*/
 			goto_addr = (unsigned long) (&vm_data[0].byte1) + i;
+			#else /* OPLUS_BUG_STABILITY */
+			if (i < 15) {
+				goto_addr = (unsigned long)(&DSI_VM_CMD_REG[dsi_i]->data[0].byte1) + i;
+			} else if ((i >= 15) && (i < 31)) {
+				goto_addr = (unsigned long)(&DSI_VM_CMD_REG_10_1C[dsi_i]->data[0].byte0)+(i+1-16);
+			} else if((i >= 31) && (i < 47)) {
+				goto_addr = (unsigned long)(&DSI_VM_CMD_REG_20_2C[dsi_i]->data[0].byte0)+(i+1-32);
+			} else if((i >= 47) && (i < 63)) {
+				goto_addr = (unsigned long)(&DSI_VM_CMD_REG_30_3C[dsi_i]->data[0].byte0)+(i+1-48);
+			}
+			#endif /* OPLUS_BUG_STABILITY */
 			mask_para = (0xFF << ((goto_addr & 0x3) * 8));
 			set_para = (unsigned long)(para_list[i] <<
 					((goto_addr & 0x3) * 8));
@@ -4662,7 +4939,7 @@ static void DSI_config_bdg_reg(struct cmdqRecStruct *cmdq,
 	else
 		return;
 
-	DISPFUNCSTART();
+
 	cmdq_reg = DSI_CMDQ_REG[dsi_i]->data;
 	if (count > 1) {
 		t2.CONFG = 2;
@@ -4904,7 +5181,136 @@ static void DSI_set_cmdq_serially(enum DISP_MODULE_ENUM module,
 		}
 	}
 }
+//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+static void DSI_set_cmdq_serially_v1(enum DISP_MODULE_ENUM module,
+			bool hs,
+			struct LCM_setting_table_V3 *para_tbl,
+			unsigned int size, unsigned char force_update)
+{
+	/* vdo LP set only support CMDQ version */
+	int dsi_i = 0;
+	UINT32 index = 0;
+	unsigned char data_id, cmd, count;
+	unsigned char *para_list;
+	//int i = 0;
 
+	struct cmdqRecStruct *cmdq;
+
+	if (module == DISP_MODULE_DSI0 || module == DISP_MODULE_DSIDUAL)
+		dsi_i = 0;
+	else if (module == DISP_MODULE_DSI1)
+		dsi_i = 1;
+	else
+		return;
+
+	DDPMSG("DISP/DSI %s,module = %d\n",__func__,module);
+
+	if (DSI_REG[dsi_i]->DSI_MODE_CTRL.MODE && hs) {
+		do {
+			cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &cmdq);
+			cmdqRecReset(cmdq);
+
+			data_id = para_tbl[index].id;
+			cmd = para_tbl[index].cmd;
+			count = para_tbl[index].count;
+			para_list = para_tbl[index].para_list;
+
+			/*
+			if(cmd != REGFLAG_DELAY_MS_V3){
+				DDPMSG("DISP/DSI %s[%d]. data_id = 0x%x cmd = 0x%x count = 0x%x vdo mode\n",
+						__func__, index, data_id, cmd, count);
+				for(i = 0;i < count;i++){
+					DDPMSG("para_list[%d] = 0x%x vdo mode\n", i, para_list[i]);
+				}
+			}
+			*/
+
+			if (data_id == REGFLAG_ESCAPE_ID &&
+				cmd == REGFLAG_DELAY_MS_V3) {
+				if (count < 10)
+					udelay(count * 1000);
+				else if (count <= 20)
+					usleep_range(count*1000, (count+1)*1000);
+				else
+					msleep(count);
+				//udelay(1000 * count);
+				DDPMSG("DISP/DSI %s[%d]. Delay %d (ms)\n",
+					__func__, index, count);
+				continue;
+			}
+
+			DSI_send_vm_cmd(cmdq, module, data_id, cmd, count,
+					para_list, force_update);
+
+			cmdqRecFlush(cmdq);
+			cmdqRecDestroy(cmdq);
+		} while (++index < size);
+
+	} else {
+		cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &cmdq);
+		cmdqRecReset(cmdq);
+
+		if (DSI_REG[dsi_i]->DSI_MODE_CTRL.MODE)
+			ddp_dsi_build_cmdq(module, cmdq, CMDQ_STOP_VDO_MODE);
+		else
+			dsi_wait_not_busy(module, cmdq);
+
+		cmdqRecFlush(cmdq);
+		msleep(2);
+		cmdqRecDestroy(cmdq);
+
+		do {
+			cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &cmdq);
+			cmdqRecReset(cmdq);
+
+			data_id = para_tbl[index].id;
+			cmd = para_tbl[index].cmd;
+			count = para_tbl[index].count;
+			para_list = para_tbl[index].para_list;
+
+/*
+			if(cmd != REGFLAG_DELAY_MS_V3){
+				DDPMSG("DISP/DSI %s[%d]. data_id = 0x%x cmd = 0x%x count = 0x%x cmd mode\n",
+						__func__, index, data_id, cmd, count);
+				for(i = 0;i < count;i++){
+					DDPMSG("para_list[%d] = 0x%x cmd mode\n", i, para_list[i]);
+				}
+			}
+*/
+
+			if (data_id == REGFLAG_ESCAPE_ID &&
+				cmd == REGFLAG_DELAY_MS_V3) {
+				if (count < 10)
+					udelay(count * 1000);
+				else if (count <= 20)
+					usleep_range(count*1000, (count+1)*1000);
+				else
+					msleep(count);
+				//udelay(1000 * count);
+				DDPMSG("DSI_set_cmdq_V3[%d]. Delay %d (ms)\n",
+				   index, count);
+				continue;
+			}
+
+			DSI_send_cmd_cmd(cmdq, module, hs, data_id, cmd, count,
+					para_list, force_update);
+
+			cmdqRecFlush(cmdq);
+			cmdqRecDestroy(cmdq);
+		} while (++index < size);
+		cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &cmdq);
+		cmdqRecReset(cmdq);
+
+		if (DSI_REG[dsi_i]->DSI_MODE_CTRL.MODE) {
+			ddp_dsi_build_cmdq(module, cmdq, CMDQ_START_VDO_MODE);
+			ddp_dsi_trigger(module, cmdq);
+		}
+
+		cmdqRecFlush(cmdq);
+		cmdqRecDestroy(cmdq);
+	}
+}
+//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 #ifdef CONFIG_MTK_MT6382_BDG
 void DSI_send_cmdq_to_bdg(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 		     unsigned int cmd, unsigned char count,
@@ -4930,7 +5336,45 @@ void DSI_send_cmdq_to_bdg(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cm
 	}
 }
 #endif
+#ifdef CONFIG_MTK_MT6382_BDG
+void ap_send_bdg_tx_stop(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq)
+{
+	char para[7] = {0x10, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00};
 
+	// 0x00021000=0x00000000
+	DSI_send_cmdq_to_bdg(module, cmdq, 0x00, 7, para, 1);
+}
+
+void ap_send_bdg_tx_reset(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq)
+{
+	char para[7] = {0x10, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00};
+	char para1[7] = {0x10, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+	// 0x00021010=0x00000001
+	DSI_send_cmdq_to_bdg(module, cmdq, 0x10, 7, para, 1);
+	// 0x00021010=0x00000000
+	DSI_send_cmdq_to_bdg(module, cmdq, 0x10, 7, para1, 1);
+}
+
+void ap_send_bdg_tx_set_mode(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
+				unsigned int mode)
+{
+	char para[7] = {0x10, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00};
+	char para1[7] = {0x31, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00};
+	char para2[7] = {0x31, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00};
+
+	DISPMSG("%s, mode=%d\n", __func__, mode);
+
+	// 0x00021014=0x00000000
+	DSI_send_cmdq_to_bdg(module, cmdq, 0x14, 7, para, 1);
+	// 0x00023170=0x00000000
+	if (mode == CMD_MODE)
+		DSI_send_cmdq_to_bdg(module, cmdq, 0x70, 7, para1, 1);
+	// 0x00023170=0x00000001
+	else
+		DSI_send_cmdq_to_bdg(module, cmdq, 0x70, 7, para2, 1);
+}
+#endif
 void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 		     unsigned int cmd, unsigned char count,
 		     unsigned char *para_list, unsigned char force_update)
@@ -4946,21 +5390,14 @@ void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 
 	if (DSI_REG[dsi_i]->DSI_MODE_CTRL.MODE) { /* vdo cmd */
 #ifdef CONFIG_MTK_MT6382_BDG
-		if (get_mt6382_init()) {
-			bdg_vm_mode_set(DISP_BDG_DSI0, true, count, cmdq);
-			DSI_send_vm_cmd(cmdq, module, REGFLAG_ESCAPE_ID, cmd,
-						count, para_list, force_update);
-			mdelay(100); //need to check
-		}
-#endif
+		dsi_wait_not_busy(module, cmdq);
+		DSI_send_cmd_cmd(cmdq, module, 0, REGFLAG_ESCAPE_ID, cmd,
+					count, para_list, force_update);
+#else
 		DSI_send_vm_cmd(cmdq, module, REGFLAG_ESCAPE_ID, cmd,
 					count, para_list, force_update);
-#ifdef CONFIG_MTK_MT6382_BDG
-		if (get_mt6382_init()) { //need to check
-			mdelay(100); //need to check
-			bdg_vm_mode_set(DISP_BDG_DSI0, false, count, cmdq);
-		}
 #endif
+
 	} else { /* cmd mode */
 		dsi_wait_not_busy(module, cmdq);
 		DSI_send_cmd_cmd(cmdq, module, 0, REGFLAG_ESCAPE_ID, cmd,
@@ -4995,12 +5432,31 @@ void DSI_set_cmdq_V4(enum DISP_MODULE_ENUM module, bool hs,
 {
 	struct cmdqRecStruct *cmdq;
 
+	//#ifndef OPLUS_FEATURE_RAMLESS_AOD
+	/*
+	 * modify for 19357 ramless aod
+	 */
+	/*
 	cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &cmdq);
 	cmdqRecReset(cmdq);
 	DSI_set_cmdq_serially(module, cmdq, hs, para_tbl, size,
 			force_update);
 	cmdqRecFlush(cmdq);
 	cmdqRecDestroy(cmdq);
+	*/
+	//#else /* OPLUS_FEATURE_RAMLESS_AOD */
+	if (oplus_display_aod_ramless_support) {
+		DSI_set_cmdq_serially_v1(module, hs, para_tbl, size,
+				force_update);
+	} else {
+		cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &cmdq);
+		cmdqRecReset(cmdq);
+		DSI_set_cmdq_serially(module, cmdq, hs, para_tbl, size,
+				force_update);
+		cmdqRecFlush(cmdq);
+		cmdqRecDestroy(cmdq);
+	}
+	//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 }
 
 void DSI_set_cmdq(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
@@ -5075,6 +5531,36 @@ int DSI_Send_ROI(enum DISP_MODULE_ENUM module, void *handle, unsigned int x,
 	return 0;
 }
 
+#ifdef OPLUS_BUG_STABILITY
+static void lcm_set_reset_pin(UINT32 value)
+{
+#if !defined(CONFIG_MTK_LEGACY)
+	if (value)
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT1);
+	else
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCM_RST_OUT0);
+#endif
+}
+
+ long lcm_bias_vsp(UINT32 value)
+{
+	pr_debug("[lcm]set vsp value is %d\n",value);
+	if (value)
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENP1);
+	else
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENP0);
+	return 0;
+}
+ void lcm_bias_vsn(UINT32 value)
+{
+	 pr_debug("[lcm]set vsn value is %d\n",value);
+
+	if (value)
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENN1);
+	else
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENN0);
+}
+#else
 static void lcm_set_reset_pin(UINT32 value)
 {
 	if (dts_gpio_state != 0)
@@ -5087,6 +5573,7 @@ static void lcm_set_reset_pin(UINT32 value)
 	}
 
 }
+#endif
 
 static void lcm1_set_reset_pin(UINT32 value)
 {
@@ -5109,6 +5596,12 @@ static void lcm1_set_te_pin(void)
 #endif
 }
 
+/* #ifdef OPLUS_BUG_STABILITY */
+void lcm_set_te_bk_gpio15_pin(void)
+{
+	disp_dts_gpio_select_state(DTS_GPIO_STATE_TE_BK_GPIO15);
+}
+/* #endif */ /* OPLUS_BUG_STABILITY */
 static void lcm_udelay(UINT32 us)
 {
 	udelay(us);
@@ -5123,6 +5616,25 @@ static void lcm_mdelay(UINT32 ms)
 	else
 		msleep(ms);
 }
+//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+void DSI_set_cmdq_V4_DSI0(struct LCM_setting_table_V3 *para_tbl,
+			unsigned int size, bool hs)
+{
+	DSI_set_cmdq_V4(DISP_MODULE_DSI0, hs, para_tbl, size, 1);
+}
+
+void DSI_set_cmdq_V4_DSI1(struct LCM_setting_table_V3 *para_tbl,
+			unsigned int size, bool hs)
+{
+	DSI_set_cmdq_V4(DISP_MODULE_DSI1, hs, para_tbl, size, 1);
+}
+
+void DSI_set_cmdq_V4_DSIDual(struct LCM_setting_table_V3 *para_tbl,
+			unsigned int size, bool hs)
+{
+	DSI_set_cmdq_V4(DISP_MODULE_DSIDUAL, hs, para_tbl, size, 1);
+}
+//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 
 void DSI_set_cmdq_V11_wrapper_DSI0(void *cmdq, unsigned int *pdata,
 			unsigned int queue_size, unsigned char force_update)
@@ -5223,6 +5735,20 @@ unsigned int DSI_dcs_read_lcm_reg_v2_wrapper_DSI0(UINT8 cmd, UINT8 *buffer,
 				       buffer_size);
 }
 
+//#ifdef OPLUS_BUG_STABILITY
+/*
+* add for lcd serial
+*/
+unsigned int DSI_dcs_read_lcm_reg_v4_wrapper_DSI0(UINT8 cmd, UINT8 *buffer, UINT8 buffer_size)
+{
+	return DSI_dcs_read_lcm_reg_v4(DISP_MODULE_DSI0, cmd, buffer, buffer_size, 0);
+}
+
+unsigned int DSI_dcs_read_lcm_reg_v3_wrapper_DSI0(UINT8 cmd, UINT8 *buffer, UINT8 buffer_size)
+{
+	return DSI_dcs_read_lcm_reg_v3(DISP_MODULE_DSI0, cmd, buffer, buffer_size);
+}
+//#endif
 unsigned int DSI_dcs_read_lcm_reg_v2_wrapper_DSI1(UINT8 cmd, UINT8 *buffer,
 						  UINT8 buffer_size)
 {
@@ -5287,6 +5813,11 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 	}
 
 	utils->set_reset_pin = lcm_set_reset_pin;
+#ifdef OPLUS_BUG_STABILITY
+	utils->set_gpio_lcd_enp_bias = lcm_bias_vsp;
+	utils->set_gpio_lcd_enn_bias = lcm_bias_vsn;
+	//utils->set_gpio_lcm_vddio_ctl = lcm_vddio18_enable;
+#endif
 	utils->udelay = lcm_udelay;
 	utils->mdelay = lcm_mdelay;
 	utils->set_te_pin = NULL;
@@ -5294,6 +5825,9 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 		utils->dsi_set_cmdq = DSI_set_cmdq_wrapper_DSI0;
 		utils->dsi_set_cmdq_V2 = DSI_set_cmdq_V2_Wrapper_DSI0;
 		utils->dsi_set_cmdq_V3 = DSI_set_cmdq_V3_Wrapper_DSI0;
+		//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+		utils->dsi_set_cmdq_V4 = DSI_set_cmdq_V4_DSI0;
+		//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 		utils->dsi_dcs_read_lcm_reg_v2 =
 					DSI_dcs_read_lcm_reg_v2_wrapper_DSI0;
 		utils->dsi_set_cmdq_V22 = DSI_set_cmdq_V2_DSI0;
@@ -5305,6 +5839,9 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 		utils->dsi_set_cmdq = DSI_set_cmdq_wrapper_DSI1;
 		utils->dsi_set_cmdq_V2 = DSI_set_cmdq_V2_Wrapper_DSI1;
 		utils->dsi_set_cmdq_V3 = DSI_set_cmdq_V3_Wrapper_DSI1;
+		//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+		utils->dsi_set_cmdq_V4 = DSI_set_cmdq_V4_DSI1;
+		//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 		utils->dsi_dcs_read_lcm_reg_v2 =
 					DSI_dcs_read_lcm_reg_v2_wrapper_DSI1;
 		utils->dsi_set_cmdq_V22 = DSI_set_cmdq_V2_DSI1;
@@ -5319,6 +5856,9 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 			utils->dsi_set_cmdq = DSI_set_cmdq_wrapper_DSI0;
 			utils->dsi_set_cmdq_V2 = DSI_set_cmdq_V2_Wrapper_DSI0;
 			utils->dsi_set_cmdq_V3 = DSI_set_cmdq_V3_Wrapper_DSI0;
+			//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+			utils->dsi_set_cmdq_V4 = DSI_set_cmdq_V4_DSI0;
+			//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 			utils->dsi_dcs_read_lcm_reg_v2 =
 					DSI_dcs_read_lcm_reg_v2_wrapper_DSI0;
 			utils->dsi_set_cmdq_V22 = DSI_set_cmdq_V2_DSI0;
@@ -5327,12 +5867,18 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 			utils->dsi_set_cmdq = DSI_set_cmdq_wrapper_DSI1;
 			utils->dsi_set_cmdq_V2 = DSI_set_cmdq_V2_Wrapper_DSI1;
 			utils->dsi_set_cmdq_V3 = DSI_set_cmdq_V3_Wrapper_DSI1;
+			//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+			utils->dsi_set_cmdq_V4 = DSI_set_cmdq_V4_DSI1;
+			//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 			utils->dsi_dcs_read_lcm_reg_v2 =
 					DSI_dcs_read_lcm_reg_v2_wrapper_DSI1;
 			utils->dsi_set_cmdq_V22	= DSI_set_cmdq_V2_DSI1;
 			utils->dsi_set_cmdq_V23 = DSI_set_cmdq_V2_DSI1;
 		} else {
 			utils->dsi_set_cmdq = DSI_set_cmdq_wrapper_DSIDual;
+			//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+			utils->dsi_set_cmdq_V4 = DSI_set_cmdq_V4_DSIDual;
+			//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 			utils->dsi_set_cmdq_V2 =
 					DSI_set_cmdq_V2_Wrapper_DSIDual;
 			utils->dsi_dcs_read_lcm_reg_v2 =
@@ -5350,7 +5896,9 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 							mt_set_gpio_pull_enable;
 #endif
 #else
+#ifndef OPLUS_BUG_STABILITY
 	utils->set_gpio_lcd_enp_bias = lcd_enp_bias_setting;
+#endif //OPLUS_BUG_STABILITY
 #endif
 #ifdef CONFIG_MTK_HIGH_FRAME_RATE
 	utils->dsi_dynfps_send_cmd = DSI_dynfps_send_cmd;
@@ -5413,6 +5961,16 @@ int ddp_dsi_init(enum DISP_MODULE_ENUM module, void *cmdq)
 							0x134);
 	DSI_VM_CMD_REG[1] = (struct DSI_VM_CMDQ_REGS *)(DISPSYS_DSI1_BASE +
 							0x134);
+	#ifdef OPLUS_BUG_STABILITY
+	DSI_VM_CMD_REG_10_1C[0] = (struct DSI_VM_CMDQ_REGS *)(DISPSYS_DSI0_BASE + 0x180);
+	DSI_VM_CMD_REG_10_1C[1] = (struct DSI_VM_CMDQ_REGS *)(DISPSYS_DSI1_BASE + 0x180);
+
+	DSI_VM_CMD_REG_20_2C[0] = (struct DSI_VM_CMDQ_REGS *)(DISPSYS_DSI0_BASE + 0x1A0);
+	DSI_VM_CMD_REG_20_2C[1] = (struct DSI_VM_CMDQ_REGS *)(DISPSYS_DSI1_BASE + 0x1A0);
+
+	DSI_VM_CMD_REG_30_3C[0] = (struct DSI_VM_CMDQ_REGS *)(DISPSYS_DSI0_BASE + 0x1B0);
+	DSI_VM_CMD_REG_30_3C[1] = (struct DSI_VM_CMDQ_REGS *)(DISPSYS_DSI1_BASE + 0x1B0);
+	#endif /* OPLUS_BUG_STABILITY */
 	memset(&_dsi_context, 0, sizeof(_dsi_context));
 
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
@@ -5754,6 +6312,8 @@ int ddp_dsi_config(enum DISP_MODULE_ENUM module,
 	int i = 0;
 	struct LCM_DSI_PARAMS *dsi_config;
 
+	DISPFUNC();
+
 	if (!config->dst_dirty) {
 		/* will be removed */
 		if (atomic_read(&PMaster_enable) == 0)
@@ -5778,7 +6338,6 @@ int ddp_dsi_config(enum DISP_MODULE_ENUM module,
 	DISPINFO(
 		"%s, PLL_CLOCK=%d, data_rate=%d, mode=%d\n",
 		__func__, dsi_config->PLL_CLOCK, dsi_config->data_rate, dsi_config->mode);
-
 #ifndef CONFIG_FPGA_EARLY_PORTING
 	if (!MIPITX_IsEnabled(module, cmdq)) {
 		DISPCHECK("MIPITX is not inited, will config mipitx clk=%d\n",
@@ -5817,8 +6376,6 @@ int ddp_dsi_config(enum DISP_MODULE_ENUM module,
 	/* enable clk low power per Line ; */
 	if (dsi_config->clk_lp_per_line_enable)
 		DSI_PHY_CLK_LP_PerLine_config(module, cmdq, dsi_config);
-
-//	DSI_DumpRegisters(DISP_MODULE_DSI0, 1);
 
 	return 0;
 }
@@ -5920,14 +6477,13 @@ int ddp_dsi_start(enum DISP_MODULE_ENUM module, void *cmdq)
 			      DSI_REG[i]->DSI_SHADOW_DEBUG, READ_WORKING, 0);
 	}
 
-	if (!_dsi_context[i].dsi_params.mode) {
+	if (_dsi_context[i].dsi_params.mode != CMD_MODE) {
 		DSI_Send_ROI(module, cmdq, g_lcm_x, g_lcm_y,
 			     _dsi_context[i].lcm_width,
 			     _dsi_context[i].lcm_height);
 	}
 	DSI_SetMode(module, cmdq, _dsi_context[i].dsi_params.mode);
 	DSI_clk_HS_mode(module, cmdq, TRUE);
-
 #ifdef CONFIG_MTK_MT6382_BDG
 	if (deskew_done == 0 && get_ap_data_rate() > RX_V12)
 		DSI_MIPI_deskew(module, cmdq);
@@ -6079,11 +6635,17 @@ int ddp_dsi_stop(enum DISP_MODULE_ENUM module, void *cmdq_handle)
 			DISP_PR_ERR("dsi%d wait event for not busy timeout\n",
 				    i);
 			DSI_DumpRegisters(module, 1);
-			DSI_Reset(module, NULL);
+			DSI_Reset(module, cmdq_handle);
 		}
 	} else {
 		DISPMSG("dsi stop: brust mode(vdo mode lcm)\n");
 		/* stop vdo mode */
+		/* #ifdef OPLUS_FEATURE_RAMLESS_AOD */
+		if (oplus_display_aod_ramless_support) {
+			DSI_OUTREGBIT(cmdq_handle, struct DSI_INT_ENABLE_REG,
+				DSI_REG[i]->DSI_INTEN, VM_DONE, 1);
+		}
+		/* #endif */ /* OPLUS_FEATURE_RAMLESS_AOD */
 		DSI_OUTREGBIT(cmdq_handle, struct DSI_START_REG,
 			      DSI_REG[i]->DSI_START, DSI_START, 0);
 		DSI_SetMode(module, cmdq_handle, CMD_MODE);
@@ -6095,21 +6657,36 @@ int ddp_dsi_stop(enum DISP_MODULE_ENUM module, void *cmdq_handle)
 			DISP_PR_ERR("dsi%d wait event for not busy timeout\n",
 				    i);
 			DSI_DumpRegisters(module, 1);
-			DSI_Reset(module, NULL);
+			DSI_Reset(module, cmdq_handle);
 		}
 	}
 
-	DSI_clk_HS_mode(module, cmdq_handle, FALSE);
 	DSI_OUTREG32(cmdq_handle, &DSI_REG[i]->DSI_INTEN, 0);
 	DSI_OUTREG32(cmdq_handle, &DSI_REG[i]->DSI_INTSTA, 0);
+#ifdef CONFIG_MTK_MT6382_BDG
+	if (get_mt6382_init() && (get_bdg_tx_mode() != CMD_MODE)) {
+		ap_send_bdg_tx_stop(module, cmdq_handle);
+		ap_send_bdg_tx_reset(module, cmdq_handle);
+		ap_send_bdg_tx_set_mode(module, cmdq_handle, CMD_MODE);
+#if 0 /* for dcs read bdg reg */
+		bdg_set_dcs_read_cmd(true, cmdq_handle);
+		DSI_dcs_read_bdg_reg(DISP_MODULE_DSI0, cmdq_handle);
+		bdg_set_dcs_read_cmd(false, cmdq_handle);
+#endif
+	}
+#endif
+	DSI_clk_HS_mode(module, cmdq_handle, FALSE);
 
 	DISPFUNCEND();
-
 	return 0;
 }
 
 void poll_frame_done(void *cmdq_handle, int idx)
 {
+	if (idx < 0) {
+		DISP_LOG_E("%s: error:idx:%d\n", __func__, idx);
+		return;
+	}
 	DSI_OUTREGBIT(cmdq_handle, struct DSI_INT_STATUS_REG,
 		DSI_REG[idx]->DSI_INTSTA, FRAME_DONE_INT_EN, 0);
 	DSI_POLLREG32(cmdq_handle, &DSI_REG[idx]->DSI_INTSTA, 0x10, 0x10);
@@ -6304,6 +6881,143 @@ int ddp_dsi_switch_mode(enum DISP_MODULE_ENUM module, void *cmdq_handle,
 	return 0;
 }
 
+//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+int ddp_dsi_switch_aod_mode(enum DISP_MODULE_ENUM module, void *cmdq_handle,
+	void *params)
+{
+	int i = 0;
+	int mode = *((int *) (params));
+
+	struct LCM_DSI_PARAMS *dsi_params = &_dsi_context[0].dsi_params;
+
+	int ret;
+
+	DISPMSG("[CV Switch]%s mode = %d\n", __func__, mode);
+
+	if (mode == 0) { /* V2C */
+		unsigned int irq_en_backup;
+
+		DISPMSG("[C2V]v2c switch begin\n");
+
+		/* 1. Turn off DSI interrupt */
+		irq_en_backup = (DISP_REG_GET(DISPSYS_DSI0_BASE + 0x8) &
+			0xffff);
+		DSI_OUTREG32(cmdq_handle, &DSI_REG[i]->DSI_INTEN, 0);
+
+		/* 1. wait idle */
+		DSI_POLLREG32(cmdq_handle, &DSI_REG[i]->DSI_INTSTA,
+			0x80000000, 0x0);
+
+		/* 5. cmd mode setting */
+		DSI_SetMode(module, cmdq_handle, 0);
+		DSI_OUTREG32(cmdq_handle, &DSI_CMDQ_REG[i]->data[0],
+			0x002c3909);
+		DSI_OUTREG32(cmdq_handle, &DSI_REG[i]->DSI_CMDQ_SIZE, 1);
+
+		/* set mutex */
+		DSI_MASKREG32(cmdq_handle, DISP_REG_CONFIG_MUTEX0_RST,
+			0x1, 0x1);
+		DSI_MASKREG32(cmdq_handle, DISP_REG_CONFIG_MUTEX0_RST,
+			0x1, 0x0);
+		DSI_MASKREG32(cmdq_handle, DISP_REG_CONFIG_MUTEX0_SOF,
+			0x7, 0x0);
+		if (disp_helper_get_option(DISP_OPT_MUTEX_EOF_EN_FOR_CMD_MODE))
+			DSI_MASKREG32(cmdq_handle, DISP_REG_CONFIG_MUTEX0_SOF,
+				0x1c0, 0x40); /* eof */
+
+		/* te_rdy irq enable in dsi config */
+		DSI_OUTREGBIT(NULL, struct DSI_INT_ENABLE_REG,
+			DSI_REG[i]->DSI_INTEN, TE_RDY, 1);
+		DSI_OUTREGBIT(cmdq_handle, struct DSI_TXRX_CTRL_REG,
+			DSI_REG[i]->DSI_TXRX_CTRL, EXT_TE_EN, 1);
+
+		/* adjust pll clk */
+		dsi_cmd_mode_clk_change(module, cmdq_handle, dsi_params);
+
+		/* 6. restore IRQ_EN setting */
+		DSI_OUTREG32(cmdq_handle, &DSI_REG[i]->DSI_INTEN,
+			irq_en_backup);
+
+		/* 7. blocking flush */
+		cmdqRecFlush(cmdq_handle);
+		cmdqRecReset(cmdq_handle);
+
+		DISPMSG("[C2V]v2c switch finished\n");
+	} else { /* C2V */
+		DISPMSG("[C2V]c2v switch begin\n");
+
+		/* 1. wait idle */
+		DSI_POLLREG32(cmdq_handle, &DSI_REG[i]->DSI_INTSTA,
+			0x80000000, 0x0);
+
+		/* 2. adjust pll clk */
+		dsi_cmd_mode_clk_change(module, cmdq_handle, dsi_params);
+		DSI_SetBypassRack(module, cmdq_handle, 1);
+
+		/*Config VDO Timing*/
+		DSI_Calc_VDO_Timing(module, dsi_params);
+		DSI_Config_VDO_Timing(module, cmdq_handle, dsi_params);
+		DSI_OUTREGBIT(cmdq_handle, struct DSI_INT_ENABLE_REG,
+				  DSI_REG[i]->DSI_INTEN, VM_DONE, 1);
+		DSI_Set_VM_CMD(module, cmdq_handle);
+		disp_lcm_set_aod_cv_mode(pgc->plcm, cmdq_handle, 1);
+		pr_info("c2v init code push finished\n");
+
+		DSI_Start(module, cmdq_handle);
+		DSI_POLLREG32(cmdq_handle, &DSI_REG[i]->DSI_INTSTA, 0x2, 0x2);
+		DSI_POLLREG32(cmdq_handle, &DSI_REG[i]->DSI_INTSTA,
+			0x80000000, 0x0);
+
+		/* 5. config into vdo mode */
+		DSI_SetMode(module, cmdq_handle, mode);
+		DSI_MASKREG32(cmdq_handle, DISP_REG_CONFIG_MUTEX0_SOF,
+			0x7, 0x1); /* sof */
+		DSI_MASKREG32(cmdq_handle, DISP_REG_CONFIG_MUTEX0_SOF,
+			0x1c0, 0x40); /* eof */
+		DSI_MASKREG32(cmdq_handle, DISP_REG_CONFIG_MUTEX0_EN,
+			0x1, 0x1); /* release mutex for video mode */
+		DSI_Start(module, cmdq_handle);
+
+		/* 6. check if vdo mode now */
+		DSI_OUTREGBIT(cmdq_handle, struct DSI_INT_STATUS_REG,
+			DSI_REG[i]->DSI_INTSTA, VM_VACT_STR_INT_EN, 0);
+		DSI_POLLREG32(cmdq_handle, &DSI_REG[i]->DSI_INTSTA,
+			0x200, 0x200);
+
+		/* 7. Disable packet_size_mult */
+		if (dsi_params->packet_size_mult) {
+			unsigned int ps_wc = 0, h = 0;
+
+			h = DSI_INREG32(struct DSI_VACT_NL_REG,
+				&DSI_REG[i]->DSI_VACT_NL);
+			h *= dsi_params->packet_size_mult;
+			DSI_OUTREGBIT(cmdq_handle, struct DSI_VACT_NL_REG,
+				DSI_REG[i]->DSI_VACT_NL, VACT_NL, h);
+			ps_wc = DSI_INREG32(struct DSI_PSCTRL_REG,
+				&DSI_REG[i]->DSI_PSCTRL);
+			ps_wc /= dsi_params->packet_size_mult;
+			DSI_OUTREGBIT(cmdq_handle, struct DSI_PSCTRL_REG,
+				DSI_REG[i]->DSI_PSCTRL, DSI_PS_WC, ps_wc);
+		}
+
+		/* 8. disable bypass RACK */
+		DSI_SetBypassRack(module, cmdq_handle, 0);
+		DSI_OUTREGBIT(cmdq_handle, struct DSI_TXRX_CTRL_REG,
+			DSI_REG[i]->DSI_TXRX_CTRL, EXT_TE_EDGE, 0);
+
+		/* 9. blocking flush */
+		ret = cmdqRecFlush(cmdq_handle);
+		cmdqRecReset(cmdq_handle);
+
+		DISPMSG("[C2V]c2v switch finished\n");
+	}
+
+	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++)
+		_dsi_context[i].dsi_params.mode = mode;
+
+	return 0;
+}
+//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 int ddp_dsi_ioctl(enum DISP_MODULE_ENUM module, void *cmdq_handle,
 		  enum DDP_IOCTL_NAME ioctl_cmd, void *params)
 {
@@ -6323,6 +7037,13 @@ int ddp_dsi_ioctl(enum DISP_MODULE_ENUM module, void *cmdq_handle,
 		ret = ddp_dsi_switch_mode(module, cmdq_handle, params);
 		break;
 	}
+	//#ifdef OPLUS_FEATURE_RAMLESS_AOD
+	case DDP_SWITCH_AOD_MODE:
+	{
+		ret = ddp_dsi_switch_aod_mode(module, cmdq_handle, params);
+		break;
+	}
+	//#endif /* OPLUS_FEATURE_RAMLESS_AOD */
 	case DDP_SWITCH_LCM_MODE:
 	{
 		/* ret = ddp_dsi_switch_lcm_mode(module, params); */
@@ -6452,10 +7173,16 @@ int ddp_dsi_trigger(enum DISP_MODULE_ENUM module, void *cmdq)
 		DSI_OUTREGBIT(cmdq, struct DSI_COM_CTRL_REG,
 			      DSI_REG[1]->DSI_COM_CTRL, DSI_DUAL_EN, 1);
 	}
+#ifdef CONFIG_MTK_MT6382_BDG
+	if (get_mt6382_init() && (get_bdg_tx_mode() == CMD_MODE)) {
+		bdg_tx_cmd_mode(DISP_BDG_DSI0, NULL);
+		bdg_tx_start(DISP_BDG_DSI0, NULL);
+		bdg_mutex_trigger(DISP_BDG_DSI0, NULL);
+	}
+#endif
 	DSI_Start(module, cmdq);
 
-	if (module == DISP_MODULE_DSIDUAL &&
-	    _dsi_context[i].dsi_params.mode == CMD_MODE) {
+	if (module == DISP_MODULE_DSIDUAL && _dsi_context[i].dsi_params.mode == CMD_MODE) {
 		/*
 		 * Reading one reg is only used for delay
 		 * in order to pull down DSI_DUAL_EN.
@@ -6470,9 +7197,7 @@ int ddp_dsi_trigger(enum DISP_MODULE_ENUM module, void *cmdq)
 		DSI_OUTREGBIT(cmdq, struct DSI_COM_CTRL_REG,
 			      DSI_REG[1]->DSI_COM_CTRL, DSI_DUAL_EN, 0);
 	}
-
 	DISPFUNCEND();
-
 	return 0;
 }
 
@@ -6542,7 +7267,7 @@ int ddp_dsi_power_on(enum DISP_MODULE_ENUM module, void *cmdq_handle)
 #endif
 	DSI_Reset(module, NULL);
 	_set_power_on_status(module, 1);
-
+	test = 1;
 	return DSI_STATUS_OK;
 }
 
@@ -6760,6 +7485,8 @@ static void keep_LP11_in_sw_ctrl(enum DISP_MODULE_ENUM module,
 	}
 }
 
+
+
 int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module, void *cmdq_trigger_handle,
 		       enum CMDQ_STATE state)
 {
@@ -6770,6 +7497,7 @@ int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module, void *cmdq_trigger_handle,
 	struct DSI_T0_INS t0, t1;
 	struct DSI_RX_DATA_REG read_data0;
 	struct DSI_RX_DATA_REG read_data1;
+
 	static cmdqBackupSlotHandle hSlot;
 
 	if (module == DISP_MODULE_DSIDUAL)
@@ -6833,10 +7561,15 @@ int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module, void *cmdq_trigger_handle,
 		DSI_OUTREGBIT(cmdq_trigger_handle, struct DSI_INT_ENABLE_REG,
 			      DSI_REG[dsi_i]->DSI_INTEN, CMD_DONE, 1);
 
+
 		for (i = 0; i < 3; i++) {
 			if (dsi_params->lcm_esd_check_table[i].cmd == 0)
 				break;
-
+#ifdef CONFIG_MTK_MT6382_BDG
+			if (i > 0)
+				cmdq_pkt_sleep(((struct cmdqRecStruct *)cmdq_trigger_handle)->pkt,
+						CMDQ_US_TO_TICK(20), CMDQ_GPR_R12);
+#endif
 			/* 0.send read lcm command(short packet) */
 			t0.CONFG = 0x04; /* BTA */
 			t0.Data0 = dsi_params->lcm_esd_check_table[i].cmd;
@@ -6988,7 +7721,7 @@ int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module, void *cmdq_trigger_handle,
 		}
 	} else if (state == CMDQ_ESD_ALLC_SLOT) {
 		/* create 3 slots */
-		cmdqBackupAllocateSlot(&hSlot, 6);
+		cmdqBackupAllocateSlot(&hSlot, 8);
 	} else if (state == CMDQ_ESD_FREE_SLOT) {
 		if (hSlot) {
 			cmdqBackupFreeSlot(hSlot);

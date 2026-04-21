@@ -710,12 +710,6 @@ enum eLOG_TYPE {
 	_LOG_MAX = 3,
 };
 
-enum RAW_IDX {
-	CAM_A = 0,
-	CAM_B,
-	CAM_C,
-	CAM_MAX,
-};
 #define P1DONE_STR_LEN (112)
 struct RAW_LOG {
 	char module;
@@ -3055,7 +3049,7 @@ static int ISP_WriteReg(struct ISP_REG_IO_STRUCT *pRegIo)
 	int Ret = 0;
 	struct ISP_REG_STRUCT *pData = NULL;
 
-	if (pRegIo->Count > 0xFFFFFFFF) {
+	if ((pRegIo->Count * sizeof(struct ISP_REG_STRUCT)) > 0xFFFFF000) {
 		LOG_NOTICE("pRegIo->Count error");
 		Ret = -EFAULT;
 		goto EXIT;
@@ -4959,39 +4953,44 @@ static long ISP_ioctl(struct file *pFile, unsigned int Cmd, unsigned long Param)
 		}
 	} break;
 	case ISP_NOTE_CQTHR0_BASE: {
-		unsigned int cq0_data[CAM_MAX][2];
+		struct ISP_CQ0_NOTE_INFO cq0_note;
 		unsigned int index = 0;
+		memset((void *)&cq0_note, 0x0, sizeof(struct ISP_CQ0_NOTE_INFO));
 
-		if (copy_from_user(&cq0_data, (void *)Param,
-				   sizeof(unsigned int) * CAM_MAX * 2) != 0) {
+		if (copy_from_user(&cq0_note, (void *)Param,
+			sizeof(struct ISP_CQ0_NOTE_INFO)) != 0) {
 			LOG_NOTICE("copy to user fail");
 			Ret = -EFAULT;
 			break;
 		}
-		index = cq0_data[CAM_A][0] - ISP_CAM_A_IDX;
+
+		index = cq0_note.cq0_data[CAM_A][0] - ISP_CAM_A_IDX;
 		if (index <= (ISP_CAM_C_IDX - ISP_CAM_A_IDX)) {
-			if (cq0_data[CAM_A][1] != 0) {
-				g_cqBaseAddr[index][0] = cq0_data[CAM_A][1];
-				/*LOG_NOTICE("(CAM A)CQ0 pa 0x%x, 0x%x",
-				 *cq0_data[CAM_A][0], cq0_data[CAM_A][1]);
+			if (cq0_note.cq0_data[CAM_A][1] != 0) {
+				g_cqBaseAddr[index][0] = cq0_note.cq0_data[CAM_A][1];
+				/*LOG_NOTICE("(CAM A)CQ0 pa 0x%x, 0x%x, 0x%x",
+				 *cq0_note.cq0_data[CAM_A][0], cq0_note.cq0_data[CAM_A][1],
+				 * cq0_note.cq0_data[CAM_A][2]);
 				 */
 			}
 		}
-		index = cq0_data[CAM_B][0] - ISP_CAM_A_IDX;
+		index = cq0_note.cq0_data[CAM_B][0] - ISP_CAM_A_IDX;
 		if (index <= (ISP_CAM_C_IDX - ISP_CAM_A_IDX)) {
-			if (cq0_data[CAM_B][1] != 0) {
-				g_cqBaseAddr[index][0] = cq0_data[CAM_B][1];
-				/*LOG_NOTICE("(CAM B)CQ0 pa 0x%x, 0x%x",
-				 *cq0_data[CAM_B][0], cq0_data[CAM_B][1]);
+			if (cq0_note.cq0_data[CAM_B][1] != 0) {
+				g_cqBaseAddr[index][0] = cq0_note.cq0_data[CAM_B][1];
+				/*LOG_NOTICE("(CAM B)CQ0 pa 0x%x, 0x%x, 0x%x",
+				 *cq0_note.cq0_data[CAM_B][0], cq0_note.cq0_data[CAM_B][1],
+				 *cq0_note.cq0_data[CAM_B][2]);
 				 */
 			}
 		}
-		index = cq0_data[CAM_C][0] - ISP_CAM_A_IDX;
+		index = cq0_note.cq0_data[CAM_C][0] - ISP_CAM_A_IDX;
 		if (index <= (ISP_CAM_C_IDX - ISP_CAM_A_IDX)) {
-			if (cq0_data[CAM_C][1] != 0) {
-				g_cqBaseAddr[index][0] = cq0_data[CAM_C][1];
-				/*LOG_NOTICE("(CAM C)CQ0 pa 0x%x, 0x%x",
-				 *cq0_data[CAM_C][0], cq0_data[CAM_C][1]);
+			if (cq0_note.cq0_data[CAM_C][1] != 0) {
+				g_cqBaseAddr[index][0] = cq0_note.cq0_data[CAM_C][1];
+				/*LOG_NOTICE("(CAM C)CQ0 pa 0x%x, 0x%x, 0x%x",
+				 *cq0_note.cq0_data[CAM_C][0], cq0_note.cq0_data[CAM_C][1],
+				 *cq0_note.cq0_data[CAM_C][2]);
 				 */
 			}
 		}
@@ -5858,6 +5857,18 @@ static long ISP_ioctl_compat(struct file *filp, unsigned int cmd,
 
 		return ret;
 	}
+	case COMPAT_ISP_NOTE_CQTHR0_BASE: {
+		ret = filp->f_op->unlocked_ioctl(
+			filp, ISP_NOTE_CQTHR0_BASE, (unsigned long)compat_ptr(arg));
+
+		return ret;
+	}
+	case COMPAT_ISP_SET_VIR_CQCNT: {
+		ret = filp->f_op->unlocked_ioctl(
+			filp, ISP_SET_VIR_CQCNT, (unsigned long)compat_ptr(arg));
+
+		return ret;
+	}
 	case ISP_GET_DUMP_INFO:
 	case ISP_WAIT_IRQ:
 	case ISP_CLEAR_IRQ: /* structure (no pointer) */
@@ -5883,9 +5894,7 @@ static long ISP_ioctl_compat(struct file *filp, unsigned int cmd,
 	case SV_SET_PM_QOS_INFO:
 	case SV_SET_PM_QOS:
 	case ISP_SET_SEC_DAPC_REG:
-	case ISP_NOTE_CQTHR0_BASE:
 	case ISP_GET_CUR_HWP1DONE:
-	case ISP_SET_VIR_CQCNT:
 		return filp->f_op->unlocked_ioctl(filp, cmd, arg);
 	default:
 		return -ENOIOCTLCMD;
@@ -8507,10 +8516,9 @@ static void ISP_GetDmaPortsStatus(enum ISP_DEV_NODE_ENUM reg_module,
 	DmaPortsStats[_crzo_] = ((dma_en & _CRZO_R1_EN_) ? 1 : 0);
 	DmaPortsStats[_crzbo_] = ((dma_en & _CRZBO_R1_EN_) ? 1 : 0);
 	DmaPortsStats[_yuvco_] = ((dma_en & _YUVCO_R1_EN_) ? 1 : 0);
-	/* dma2_en */
-	DmaPortsStats[_crzo_r2_] = ((dma2_en & _CRZO_R2_EN_) ? 1 : 0);
-	DmaPortsStats[_rsso_r2_] = ((dma2_en & _RSSO_R2_EN_) ? 1 : 0);
-	DmaPortsStats[_yuvo_] = ((dma2_en & _YUVO_R1_EN_) ? 1 : 0);
+	DmaPortsStats[_crzo_r2_] = ((dma_en & _CRZO_R2_EN_) ? 1 : 0);
+	DmaPortsStats[_rsso_r2_] = ((dma_en & _RSSO_R2_EN_) ? 1 : 0);
+	DmaPortsStats[_yuvo_] = ((dma_en & _YUVO_R1_EN_) ? 1 : 0);
 }
 
 #endif

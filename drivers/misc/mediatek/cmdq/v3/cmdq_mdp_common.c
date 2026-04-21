@@ -117,6 +117,7 @@ struct mdp_thread {
 	bool acquired;
 	bool allow_dispatch;
 	bool secure;
+	bool mtee;
 };
 
 struct mdp_context {
@@ -653,6 +654,10 @@ static void cmdq_mdp_lock_thread(struct cmdqRecStruct *handle)
 
 	/* make this thread can be dispath again */
 	mdp_ctx.thread[thread].allow_dispatch = true;
+
+	if (!mdp_ctx.thread[thread].task_count)
+		mdp_ctx.thread[thread].mtee = handle->secData.mtee;
+
 	mdp_ctx.thread[thread].task_count++;
 
 	CMDQ_PROF_END(current->pid, __func__);
@@ -702,6 +707,8 @@ void cmdq_mdp_unlock_thread(struct cmdqRecStruct *handle)
 			mdp_ctx.thread[thread].acquired ? "true" : "false");
 	mdp_ctx.thread[thread].task_count--;
 
+	if (!mdp_ctx.thread[thread].task_count)
+		mdp_ctx.thread[thread].mtee = false;
 	/* if no task on thread, release to cmdq core */
 	/* no need to release thread since secure path use static thread */
 	if (!mdp_ctx.thread[thread].task_count && !handle->secData.is_secure) {
@@ -838,8 +845,15 @@ static s32 cmdq_mdp_find_free_thread(struct cmdqRecStruct *handle)
 	if (cmdq_mdp_check_engine_waiting_unlock(handle) < 0)
 		return CMDQ_INVALID_THREAD;
 
-	if (handle->secData.is_secure)
-		return handle->ctrl->get_thread_id(handle->scenario);
+	if (handle->secData.is_secure) {
+		thread = handle->ctrl->get_thread_id(handle->scenario);
+
+		if (mdp_ctx.thread[thread].task_count &&
+			mdp_ctx.thread[thread].mtee != handle->secData.mtee)
+			return CMDQ_INVALID_THREAD;
+
+		return thread;
+	}
 #endif
 	conflict = cmdq_mdp_check_engine_conflict(handle, &thread);
 	if (conflict) {
@@ -1242,6 +1256,7 @@ s32 cmdq_mdp_handle_sec_setup(struct cmdqSecDataStruct *secData,
 	}
 	handle->secData.addrMetadatas =
 		(cmdqU32Ptr_t)(unsigned long)p_metadatas;
+
 	return 0;
 #else
 	return 0;
@@ -1319,6 +1334,7 @@ s32 cmdq_mdp_handle_flush(struct cmdqRecStruct *handle)
 	if (handle->profile_exec)
 		cmdq_pkt_perf_end(handle->pkt);
 
+#ifndef CONFIG_MTK_IN_HOUSE_TEE_SUPPORT
 #if defined(CONFIG_MTK_SEC_VIDEO_PATH_SUPPORT) || \
 	defined(CONFIG_MTK_CAM_SECURITY_SUPPORT)
 	if (handle->secData.is_secure) {
@@ -1328,6 +1344,7 @@ s32 cmdq_mdp_handle_flush(struct cmdqRecStruct *handle)
 		/* prevent flush directly since engine conflict with normal */
 		handle->thread = CMDQ_INVALID_THREAD;
 	}
+#endif
 #endif
 
 	/* finalize it */
@@ -1528,8 +1545,7 @@ s32 cmdq_mdp_wait(struct cmdqRecStruct *handle,
 	u32 i;
 	u64 exec_cost;
 
-	CMDQ_TRACE_FORCE_BEGIN("%s %d %llx\n",
-		__func__, handle->thread, handle->engineFlag);
+	CMDQ_TRACE_FORCE_BEGIN("%s\n", __func__);
 
 	/* we have to wait handle has valid thread first */
 	if (handle->thread == CMDQ_INVALID_THREAD) {
@@ -1570,7 +1586,7 @@ s32 cmdq_mdp_wait(struct cmdqRecStruct *handle,
 
 	wait_cnt = atomic_inc_return(&handle->wait_protect);
 	if (wait_cnt != 1) {
-		CMDQ_ERR(
+		CMDQ_LOG(
 			"wait twice:%d submit:%llu trigger:%llu wait:%llu irq:%llu wakeup:%llu\n",
 			wait_cnt,
 			handle->submit, handle->trigger, handle->beginWait,

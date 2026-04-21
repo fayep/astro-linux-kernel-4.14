@@ -41,20 +41,14 @@
 
 
 #define MTK_IDENTITY_VALUE 0x010B00FF
-#define MTK_IDENTITY_VALUE_ZS 0x46
 #define LRC_SIZE 384
 #define DCC_SIZE 96
-
-#define QSC_SIZE 2304
-BYTE IMX586_QSC_data[QSC_SIZE]= {0};
 
 struct EEPROM_PDAF_INFO {
 	kal_uint16 LRC_addr;
 	unsigned int LRC_size;
 	kal_uint16 DCC_addr;
 	unsigned int DCC_size;
-	kal_uint16 QSC_addr;
-	unsigned int QSC_size;
 };
 
 enum EEPROM_PDAF_INFO_FMT {
@@ -65,20 +59,16 @@ enum EEPROM_PDAF_INFO_FMT {
 
 static struct EEPROM_PDAF_INFO eeprom_pdaf_info[] = {
 	{/* MTK_FMT */
-		.LRC_addr = 0x0e71, //0x14FE,
+		.LRC_addr = 0x14FE,
 		.LRC_size = LRC_SIZE,
 		.DCC_addr = 0x763,
-		.DCC_size = DCC_SIZE,
-		.QSC_addr = 0x1001,
-		.QSC_size = QSC_SIZE
+		.DCC_size = DCC_SIZE
 	},
 	{/* OP_FMT */
 		.LRC_addr = 0x1620,
 		.LRC_size = LRC_SIZE,
 		.DCC_addr = 0x18D0,
-		.DCC_size = DCC_SIZE,
-		.QSC_addr = 0x1001,
-		.QSC_size = QSC_SIZE
+		.DCC_size = DCC_SIZE
 	},
 };
 
@@ -116,16 +106,15 @@ static bool read_imx586_eeprom(kal_uint16 addr, BYTE *data, int size)
 static struct EEPROM_PDAF_INFO *get_eeprom_pdaf_info(void)
 {
 	static struct EEPROM_PDAF_INFO *pinfo;
-	BYTE read_data[1];
+	BYTE read_data[4];
 
 	mutex_lock(&gimx586_eeprom_mutex);
 	if (pinfo == NULL) {
-		read_imx586_eeprom(0x1, read_data, 1);
-		//if (((read_data[3] << 24) |
-		//     (read_data[2] << 16) |
-		//     (read_data[1] << 8) |
-		//     read_data[0]) == MTK_IDENTITY_VALUE) {
-		if (read_data[0] == MTK_IDENTITY_VALUE_ZS) {
+		read_imx586_eeprom(0x1, read_data, 4);
+		if (((read_data[3] << 24) |
+		     (read_data[2] << 16) |
+		     (read_data[1] << 8) |
+		     read_data[0]) == MTK_IDENTITY_VALUE) {
 			pinfo = &eeprom_pdaf_info[MTK_FMT];
 		} else {
 			pinfo = &eeprom_pdaf_info[OP_FMT];
@@ -157,6 +146,7 @@ unsigned int read_imx586_LRC(BYTE *data)
 	return readed_size;
 }
 
+
 unsigned int read_imx586_DCC(BYTE *data)
 {
 	static BYTE IMX586_DCC_data[DCC_SIZE] = { 0 };
@@ -178,23 +168,3 @@ unsigned int read_imx586_DCC(BYTE *data)
 	return readed_size;
 }
 
-#if 1
-unsigned int read_imx586_QSC(void)
-{
-	static unsigned int readed_size;
-	struct EEPROM_PDAF_INFO *pinfo = get_eeprom_pdaf_info();
-
-	printk("read imx586 QSC, addr = %d, size = %u\n",
-		pinfo->QSC_addr, pinfo->QSC_size);
-
-	mutex_lock(&gimx586_eeprom_mutex);
-	if ((readed_size == 0) &&
-	    read_imx586_eeprom(pinfo->QSC_addr,
-			       IMX586_QSC_data, pinfo->QSC_size)) {
-		readed_size = pinfo->QSC_size;
-	}
-	mutex_unlock(&gimx586_eeprom_mutex);
-	
-	return readed_size;
-}
-#endif

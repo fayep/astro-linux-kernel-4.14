@@ -62,6 +62,7 @@ unsigned int bdg_tx_mode;
 static int bdg_eint_irq;
 static int mt6382_connected;
 static bool irq_already_requested;
+static int bdg_mipi_hopping;
 
 #define T_DCO		5  // nominal: 200MHz
 int hsrx_clk_div;
@@ -94,7 +95,7 @@ struct lcm_setting_table {
 	unsigned char para_list[256];
 };
 
-#define MM_CLK			546 //fpga=26
+#define MM_CLK			270 //fpga=26
 #define NS_TO_CYCLE(n, c)	((n) / (c) + (((n) % (c)) ? 1 : 0))
 
 #define DSI_MODULE_to_ID(x)	(x == DISP_BDG_DSI0 ? 0 : 1)
@@ -141,7 +142,10 @@ int mtk_spi_mask_write(u32 addr, u32 msk, u32 value)
 		if ((msk & temp) == temp)
 			break;
 	}
-	value = value << i;
+	if (i == 32)
+		value = 0;
+	else
+		value = value << i;
 //	DISPMSG("mt6382, %s, i=%02d, temp=0x%08x, addr=0x%08x, msk=0x%08x, value=0x%x\n",
 //		__func__, i, temp, addr, msk, value);
 #ifdef SW_EARLY_PORTING
@@ -161,7 +165,10 @@ int mtk_spi_mask_field_write(u32 addr, u32 msk, u32 value)
 		if ((msk & temp) == temp)
 			break;
 	}
-	value = value << i;
+	if (i == 32)
+		value = 0;
+	else
+		value = value << i;
 //	DISPMSG("mt6382, %s, i=%02d, temp=0x%08x, addr=0x%08x, msk=0x%08x, value=0x%x\n",
 //		__func__, i, temp, addr, msk, value);
 #ifdef SW_EARLY_PORTING
@@ -238,16 +245,20 @@ do { \
 int bdg_is_bdg_connected(void)
 {
 	if (mt6382_connected == 0) {
-		unsigned int ret = 0;
 #ifdef CONFIG_MTK_MT6382_BDG
+		unsigned int ret = 0;
+
 		spislv_init();
 		spislv_switch_speed_hz(SPI_TX_LOW_SPEED_HZ, SPI_RX_LOW_SPEED_HZ);
 		ret = mtk_spi_read(0x0);
-#endif
+
 		if (ret == 0)
 			mt6382_connected = -1;
 		else
 			mt6382_connected = 1;
+#else
+		mt6382_connected = -1;
+#endif
 	}
 	return mt6382_connected;
 }
@@ -525,12 +536,25 @@ void ana_macro_on(void *cmdq)
 	 * bit 16-17 is display mm clk 1(270m)/2(405m)/3(540m)
 	 * dsc_on:vact * hact * vrefresh * (vtotal / vact) * bubble_ratio
 	 */
-#ifdef _90HZ_
-	reg = (3 << 24) | (1 << 16) | (1 << 8) | (1 << 0); //270M for 90Hz
-#else
-	reg = (3 << 24) | (2 << 16) | (1 << 8) | (1 << 0); //405M for 120Hz
-#endif
-//	reg = (3 << 24) | (3 << 16) | (1 << 8) | (1 << 0); //540M
+	switch (MM_CLK) {
+	case 546:
+		DISPMSG("%s, 6382 mmclk 546M\n", __func__);
+		reg = (3 << 24) | (3 << 16) | (1 << 8) | (1 << 0); //540M
+		break;
+	case 405:
+		DISPMSG("%s, 6382 mmclk 405M\n", __func__);
+		reg = (3 << 24) | (2 << 16) | (1 << 8) | (1 << 0); //405M for 120Hz
+		break;
+	case 270:
+		DISPMSG("%s, 6382 mmclk 270M\n", __func__);
+		reg = (3 << 24) | (1 << 16) | (1 << 8) | (1 << 0); //270M for 90Hz
+		break;
+	default:
+		DISPMSG("%s, 6382 mmclk default 546M\n", __func__);
+		reg = (3 << 24) | (3 << 16) | (1 << 8) | (1 << 0); //540M
+		break;
+	}
+
 	DSI_OUTREG32(cmdq, TOPCKGEN->CLK_CFG_0_SET, reg);
 	//config update
 	reg = (1 << 4) | (1 << 3) | (1 << 1) | (1 << 0);
@@ -817,7 +841,7 @@ int bdg_mipi_tx_dphy_clk_setting(enum DISP_BDG_ENUM module,
 				 void *cmdq,
 				 struct LCM_DSI_PARAMS *dsi_params)
 {
-	int i = 0;
+	unsigned int i = 0;
 	unsigned int j = 0;
 	unsigned int data_Rate;
 //	unsigned int pll_clock;
@@ -904,83 +928,90 @@ int bdg_mipi_tx_dphy_clk_setting(enum DISP_BDG_ENUM module,
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL0_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL0,
 					MIPI_TX_PHY0_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_0]]);
+					pad_mapping[(unsigned int)swap_base[
+					(unsigned int)MIPITX_PHY_LANE_0]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL0_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL0,
 					MIPI_TX_PHY1AB_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_0]] + 1);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_0]]
+					+ 1);
 
 			/* LANE_1 */
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL0_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL0,
 					MIPI_TX_PHY1_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_1]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_1]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL1_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL1,
 					MIPI_TX_PHY2BC_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_1]] + 1);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_1]]
+					+ 1);
 
 			/* LANE_2 */
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL0_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL0,
 					MIPI_TX_PHY2_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_2]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_2]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL0_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL0,
 					MIPI_TX_CPHY0BC_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_2]] + 1);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_2]]
+					+ 1);
 
 			/* LANE_3 */
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL1_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL1,
 					MIPI_TX_PHY3_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_3]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_3]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL1_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL1,
 					MIPI_TX_CPHYXXX_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_3]] + 1);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_3]]
+					+ 1);
 
 			/* CK LANE */
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL0_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL0,
 					MIPI_TX_PHYC_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_CK]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_CK]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL0_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL0,
 					MIPI_TX_CPHY1CA_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_CK]] + 1);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_CK]]
+					+ 1);
 
 			/* LPRX SETTING */
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL1_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL1,
 					MIPI_TX_LPRX0AB_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_RX]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_RX]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL1_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL1,
 					MIPI_TX_LPRX0BC_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_RX]] + 1);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_RX]]
+					+ 1);
 
 			/* HS_DATA SETTING */
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL2_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL2,
 					MIPI_TX_PHY2_HSDATA_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_2]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_2]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL2_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL2,
 					MIPI_TX_PHY0_HSDATA_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_0]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_0]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL2_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL2,
 					MIPI_TX_PHYC_HSDATA_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_CK]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_CK]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL2_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL2,
 					MIPI_TX_PHY1_HSDATA_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_1]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_1]]);
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_PHY_SEL3_REG,
 					MIPI_TX_REG->MIPI_TX_PHY_SEL3,
 					MIPI_TX_PHY3_HSDATA_SEL,
-					pad_mapping[swap_base[MIPITX_PHY_LANE_3]]);
+					pad_mapping[(unsigned int)swap_base[MIPITX_PHY_LANE_3]]);
 		} else {
 			DSI_OUTREGBIT(cmdq, struct MIPI_TX_CKMODE_EN_REG,
 					MIPI_TX_REG->MIPI_TX_CK_CKMODE_EN,
@@ -1122,9 +1153,9 @@ int bdg_mipi_tx_dphy_clk_setting(enum DISP_BDG_ENUM module,
 }
 
 int bdg_tx_phy_config(enum DISP_BDG_ENUM module,
-			void *cmdq, struct LCM_DSI_PARAMS *tx_params)
+			void *cmdq, unsigned int tx_data_rate)
 {
-	int i;
+	unsigned int i;
 	u32 ui, cycle_time;
 	unsigned int hs_trail;
 //	unsigned char timcon_temp;
@@ -1347,11 +1378,11 @@ int bdg_tx_phy_config(enum DISP_BDG_ENUM module,
 int bdg_tx_txrx_ctrl(enum DISP_BDG_ENUM module,
 			void *cmdq, struct LCM_DSI_PARAMS *tx_params)
 {
-	int i;
+	unsigned int i;
 	int lane_num = tx_params->LANE_NUM;
 	bool hstx_cklp_en = tx_params->cont_clock ? FALSE : TRUE;
 	bool dis_eotp_en = tx_params->IsCphy ? TRUE : FALSE;
-	bool ext_te_en = tx_params->mode ? FALSE : TRUE;
+	bool ext_te_en = (tx_params->mode != CMD_MODE) ? FALSE : TRUE;
 
 	DISPFUNCSTART();
 
@@ -1393,7 +1424,7 @@ int bdg_tx_txrx_ctrl(enum DISP_BDG_ENUM module,
 int bdg_tx_ps_ctrl(enum DISP_BDG_ENUM module,
 			void *cmdq, struct LCM_DSI_PARAMS *tx_params)
 {
-	int i;
+	unsigned int i;
 	unsigned int ps_wc, width, bpp, ps_sel;
 
 	DISPFUNCSTART();
@@ -1460,8 +1491,9 @@ int bdg_tx_ps_ctrl(enum DISP_BDG_ENUM module,
 int bdg_tx_vdo_timing_set(enum DISP_BDG_ENUM module,
 			void *cmdq, struct LCM_DSI_PARAMS *tx_params)
 {
-	int i;
+	unsigned int i;
 	u32 dsi_buf_bpp, data_init_byte;
+	data_init_byte = 0;
 
 	DISPFUNCSTART();
 
@@ -1561,7 +1593,7 @@ int bdg_tx_vdo_timing_set(enum DISP_BDG_ENUM module,
 int bdg_tx_buf_rw_set(enum DISP_BDG_ENUM module,
 			void *cmdq, struct LCM_DSI_PARAMS *tx_params)
 {
-	int i;
+	unsigned int i;
 	unsigned int width, height, rw_times, tmp;
 
 	DISPFUNCSTART();
@@ -1610,7 +1642,7 @@ int bdg_tx_buf_rw_set(enum DISP_BDG_ENUM module,
 int bdg_tx_enable_hs_clk(enum DISP_BDG_ENUM module,
 				void *cmdq, bool enable)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -1663,7 +1695,7 @@ int dsi_set_fps(lcm_dsi_params *dsi_params, enum dsi_fps_enum fps)
 int bdg_tx_set_mode(enum DISP_BDG_ENUM module,
 				void *cmdq, unsigned int mode)
 {
-	int i = 0;
+	unsigned int i = 0;
 
 	DISPINFO("%s, mode=%d\n", __func__, mode);
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
@@ -1685,7 +1717,7 @@ int bdg_tx_bist_pattern(enum DISP_BDG_ENUM module,
 				unsigned int red, unsigned int green,
 				unsigned int blue)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -1719,7 +1751,7 @@ int bdg_tx_bist_pattern(enum DISP_BDG_ENUM module,
 
 int bdg_tx_start(enum DISP_BDG_ENUM module, void *cmdq)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -1738,7 +1770,7 @@ int bdg_tx_start(enum DISP_BDG_ENUM module, void *cmdq)
 
 int bdg_tx_clr_sta(enum DISP_BDG_ENUM module, void *cmdq)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -1769,7 +1801,7 @@ int bdg_set_dcs_read_cmd(bool enable, void *cmdq)
 
 int bdg_tx_stop(enum DISP_BDG_ENUM module, void *cmdq)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -1782,7 +1814,7 @@ int bdg_tx_stop(enum DISP_BDG_ENUM module, void *cmdq)
 
 int bdg_tx_reset(enum DISP_BDG_ENUM module, void *cmdq)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -1799,7 +1831,7 @@ int bdg_tx_reset(enum DISP_BDG_ENUM module, void *cmdq)
 int bdg_vm_mode_set(enum DISP_BDG_ENUM module, bool enable,
 			unsigned int long_pkt, void *cmdq)
 {
-	int i;
+	unsigned int i;
 
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		if (enable) {
@@ -1820,7 +1852,7 @@ int bdg_vm_mode_set(enum DISP_BDG_ENUM module, bool enable,
 
 int bdg_tx_cmd_mode(enum DISP_BDG_ENUM module, void *cmdq)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -1862,6 +1894,8 @@ int bdg_dsi_dump_reg(enum DISP_BDG_ENUM module, unsigned int level)
 		unsigned long dsc_base_addr = (unsigned long)DSC_REG;
 		unsigned long dsi_base_addr = (unsigned long)TX_REG[i];
 		unsigned long mipi_base_addr = (unsigned long)MIPI_TX_REG;
+		unsigned long rx_base_addr = (unsigned long)DSI2_REG;
+		unsigned long rx_phy_base_addr = (unsigned long)MIPI_RX_PHY_BASE;
 
 		DISPMSG("========================== mt6382 RX REGS ==\n", i);
 		tmp = mtk_spi_read(0x0000d00c);
@@ -2136,11 +2170,30 @@ int bdg_dsi_dump_reg(enum DISP_BDG_ENUM module, unsigned int level)
 			if (tmp & (1 << 3))
 				DISPMSG("Trigger 3\n");
 		}
-
+		if (level > 2) {
+			DISPMSG("========================== mt6382 RX Full REGS ==\n");
+	//		for (k = 0; k < sizeof(struct BDG_TX_REGS); k += 16) {
+			for (k = 0; k < 0x210; k += 16) {
+				DISPMSG("0x%08x: 0x%08x 0x%08x 0x%08x 0x%08x\n", rx_base_addr + k,
+					mtk_spi_read(rx_base_addr + k),
+					mtk_spi_read(rx_base_addr + k + 0x4),
+					mtk_spi_read(rx_base_addr + k + 0x8),
+					mtk_spi_read(rx_base_addr + k + 0xc));
+			}
+			DISPMSG("========================== mt6382 RX PHY REGS ==\n");
+	//		for (k = 0; k < sizeof(struct BDG_TX_REGS); k += 16) {
+			for (k = 12288; k < 0x15440; k += 16) {
+				DISPMSG("0x%08x: 0x%08x 0x%08x 0x%08x 0x%08x\n", k / 4,
+					mtk_spi_read(rx_phy_base_addr + k),
+					mtk_spi_read(rx_phy_base_addr + k + 0x4),
+					mtk_spi_read(rx_phy_base_addr + k + 0x8),
+					mtk_spi_read(rx_phy_base_addr + k + 0xc));
+			}
+		}
 		DISPMSG("========================== mt6382 DSI%d REGS ==\n", i);
 //		for (k = 0; k < sizeof(struct BDG_TX_REGS); k += 16) {
-		for (k = 0; k < 0x210; k += 16) {
-			DISPMSG("0x%08x: 0x%08x 0x%08x 0x%08x 0x%08x\n", k,
+		for (k = 0; k < 0x4f0; k += 16) {
+			DISPMSG("0x%08x: 0x%08x 0x%08x 0x%08x 0x%08x\n", dsi_base_addr + k,
 				mtk_spi_read(dsi_base_addr + k),
 				mtk_spi_read(dsi_base_addr + k + 0x4),
 				mtk_spi_read(dsi_base_addr + k + 0x8),
@@ -2185,7 +2238,7 @@ int bdg_dsi_dump_reg(enum DISP_BDG_ENUM module, unsigned int level)
 
 int bdg_tx_wait_for_idle(enum DISP_BDG_ENUM module)
 {
-	int i;
+	unsigned int i;
 	unsigned int timeout = 5000; /* unit: usec */
 	unsigned int status;
 
@@ -2438,1318 +2491,6 @@ unsigned int get_bdg_tx_mode(void)
 	return bdg_tx_mode;
 }
 
-#define DELAY_US 1
-void mt6382_nt36672c_fhd_vdo_init(bool dsc_on)
-{
-	DISPFUNCSTART();
-	//lcm_dcs_write_seq_static(ctx, 0xFF, 0X10);
-	mtk_spi_write(0x00021d00, 0x10ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		DISPMSG("%s, status=0x%x\n",
-			__func__, mtk_spi_read((unsigned long)(&TX_REG[0]->DSI_TX_INTSTA)));
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		DISPMSG("%s, status=0x%x\n",
-			__func__, mtk_spi_read((unsigned long)(&TX_REG[0]->DSI_TX_INTSTA)));
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	DISPMSG("%s, dsc_en=%d, tx_data_rate=%d\n", __func__, dsc_on, tx_data_rate);
-	//DSC ON && set PPS
-	if (1) {
-		//lcm_dcs_write_seq_static(ctx, 0xC0, 0x03);
-		mtk_spi_write(0x00021d00, 0x03c02300);
-		mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-		mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-		mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-		while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-			DISPMSG("%s, status=0x%x\n",
-				__func__, mtk_spi_read((unsigned long)(&TX_REG[0]->DSI_TX_INTSTA)));
-			udelay(DELAY_US);
-		}
-		mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-		udelay(0);
-	} else {
-		//lcm_dcs_write_seq_static(ctx, 0xC0, 0x00);
-		mtk_spi_write(0x00021d00, 0x00c02300);
-		mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-		mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-		mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-		while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-			udelay(DELAY_US);
-		}
-		mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-		udelay(0);
-	}
-
-	//lcm_dcs_write_seq_static(ctx, 0xC1, 0x89, 0x28, 0x00, 0x08, 0x00, 0xAA,
-	//0x02, 0x0E, 0x00, 0x2B, 0x00, 0x07, 0x0D, 0xB7,
-	//0x0C, 0xB7);
-	mtk_spi_write(0x00021d00, 0x00112902);
-	mtk_spi_write(0x00021d04, 0x002889c1);
-	mtk_spi_write(0x00021d08, 0x02aa0008);
-	mtk_spi_write(0x00021d0c, 0x002b000e);
-	mtk_spi_write(0x00021d10, 0x0cb70d07);
-	mtk_spi_write(0x00021d14, 0x000000b7);
-	mtk_spi_write(0x00021060, 0x00000006); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		DISPMSG("%s, status=0x%x\n",
-			__func__, mtk_spi_read((unsigned long)(&TX_REG[0]->DSI_TX_INTSTA)));
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0xC2, 0x1B, 0XA0);
-	mtk_spi_write(0x00021d00, 0x00032902);
-	mtk_spi_write(0x00021d04, 0x00a01bc2);
-	mtk_spi_write(0x00021060, 0x00000002); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0xFF, 0X20);
-	mtk_spi_write(0x00021d00, 0x20ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0xFB, 0x01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X01, 0X66);
-	mtk_spi_write(0x00021d00, 0x66011500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X32, 0X4D);
-	mtk_spi_write(0x00021d00, 0x4d321500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X69, 0XD1);
-	mtk_spi_write(0x00021d00, 0xd1691500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XF2, 0X64);
-	mtk_spi_write(0x00021d00, 0x64f22300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XF4, 0X64);
-	mtk_spi_write(0x00021d00, 0x64f42300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XF6, 0X64);
-	mtk_spi_write(0x00021d00, 0x64f62300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XF9, 0X64);
-	mtk_spi_write(0x00021d00, 0x64f92300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X26);
-	mtk_spi_write(0x00021d00, 0x26ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X81, 0X0E);
-	mtk_spi_write(0x00021d00, 0x0e811500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X84, 0X03);
-	mtk_spi_write(0x00021d00, 0x03841500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X86, 0X03);
-	mtk_spi_write(0x00021d00, 0x03861500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X88, 0X07);
-	mtk_spi_write(0x00021d00, 0x07881500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X27);
-	mtk_spi_write(0x00021d00, 0x27ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XE3, 0X01);
-	mtk_spi_write(0x00021d00, 0x01e32300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XE4, 0XEC);
-	mtk_spi_write(0x00021d00, 0xece42300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XE5, 0X02);
-	mtk_spi_write(0x00021d00, 0x02e52300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XE6, 0XE3);
-	mtk_spi_write(0x00021d00, 0xe3e62300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XE7, 0X01);
-	mtk_spi_write(0x00021d00, 0x01e72300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XE8, 0XEC);
-	mtk_spi_write(0x00021d00, 0xece82300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XE9, 0X02);
-	mtk_spi_write(0x00021d00, 0x02e92300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XEA, 0X22);
-	mtk_spi_write(0x00021d00, 0x22ea2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XEB, 0X03);
-	mtk_spi_write(0x00021d00, 0x03eb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XEC, 0X32);
-	mtk_spi_write(0x00021d00, 0x32ec2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XED, 0X02);
-	mtk_spi_write(0x00021d00, 0x02ed2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XEE, 0X22);
-	mtk_spi_write(0x00021d00, 0x22ee2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X2A);
-	mtk_spi_write(0x00021d00, 0x2aff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X0C, 0X04);
-	mtk_spi_write(0x00021d00, 0x040c1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X0F, 0X01);
-	mtk_spi_write(0x00021d00, 0x010f1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X11, 0XE0);
-	mtk_spi_write(0x00021d00, 0xe0111500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X15, 0X0E);
-	mtk_spi_write(0x00021d00, 0x0e151500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X16, 0X78);
-	mtk_spi_write(0x00021d00, 0x78161500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X19, 0X0D);
-	mtk_spi_write(0x00021d00, 0x0d191500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X1A, 0XF4);
-	mtk_spi_write(0x00021d00, 0xf41a1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X37, 0X6E);
-	mtk_spi_write(0x00021d00, 0x6e371500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X88, 0X76);
-	mtk_spi_write(0x00021d00, 0x76881500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X2C);
-	mtk_spi_write(0x00021d00, 0x2cff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X4D, 0X1E);
-	mtk_spi_write(0x00021d00, 0x1e4d1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X4E, 0X04);
-	mtk_spi_write(0x00021d00, 0x044e1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X4F, 0X00);
-	mtk_spi_write(0x00021d00, 0x004f1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X9D, 0X1E);
-	mtk_spi_write(0x00021d00, 0x1e9d1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X9E, 0X04);
-	mtk_spi_write(0x00021d00, 0x049e1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X9F, 0X17);
-	mtk_spi_write(0x00021d00, 0x179f1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0XF0);
-	mtk_spi_write(0x00021d00, 0xf0ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X5A, 0X00);
-	mtk_spi_write(0x00021d00, 0x005a1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0XE0);
-	mtk_spi_write(0x00021d00, 0xe0ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X25, 0X02);
-	mtk_spi_write(0x00021d00, 0x02251500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X4E, 0X02);
-	mtk_spi_write(0x00021d00, 0x024e1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X85, 0X02);
-	mtk_spi_write(0x00021d00, 0x02851500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0XD0);
-	mtk_spi_write(0x00021d00, 0xd0ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X09, 0XAD);
-	mtk_spi_write(0x00021d00, 0xad091500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X20);
-	mtk_spi_write(0x00021d00, 0x20ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XF8, 0X64);
-	mtk_spi_write(0x00021d00, 0x64f82300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X2A);
-	mtk_spi_write(0x00021d00, 0x2aff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X1A, 0XF0);
-	mtk_spi_write(0x00021d00, 0xf01a1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-	//lcm_dcs_write_seq_static(ctx, 0X30, 0X5E);
-	mtk_spi_write(0x00021d00, 0x5e301500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X31, 0XCA);
-	mtk_spi_write(0x00021d00, 0xca311500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X34, 0XFE);
-	mtk_spi_write(0x00021d00, 0xfe341500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X35, 0X35);
-	mtk_spi_write(0x00021d00, 0x35351500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X36, 0XA2);
-	mtk_spi_write(0x00021d00, 0xa2361500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X37, 0XF8);
-	mtk_spi_write(0x00021d00, 0xf8371500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X38, 0X37);
-	mtk_spi_write(0x00021d00, 0x37381500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X39, 0XA0);
-	mtk_spi_write(0x00021d00, 0xa0391500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X3A, 0X5E);
-	mtk_spi_write(0x00021d00, 0x5e3a1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X53, 0XD7);
-	mtk_spi_write(0x00021d00, 0xd7531500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X88, 0X72);
-	mtk_spi_write(0x00021d00, 0x72881500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X88, 0X72);
-	mtk_spi_write(0x00021d00, 0x72881500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X24);
-	mtk_spi_write(0x00021d00, 0x24ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XC6, 0XC0);
-	mtk_spi_write(0x00021d00, 0xc0c62300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0XE0);
-	mtk_spi_write(0x00021d00, 0xe0ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X25, 0X00);
-	mtk_spi_write(0x00021d00, 0x00251500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X4E, 0X02);
-	mtk_spi_write(0x00021d00, 0x024e1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X35, 0X82);
-	mtk_spi_write(0x00021d00, 0x82351500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0XC0);
-	mtk_spi_write(0x00021d00, 0xc0ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X9C, 0X11);
-	mtk_spi_write(0x00021d00, 0x119c1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0X9D, 0X11);
-	mtk_spi_write(0x00021d00, 0x119d1500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	if (dsc_on) {
-		if (tx_data_rate < 600) {
-		//60HZ
-			//lcm_dcs_write_seq_static(ctx, 0XFF, 0X25);
-			mtk_spi_write(0x00021d00, 0x25ff2300);
-			mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-			mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-			mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-			while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-				udelay(DELAY_US);
-			}
-			mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-			udelay(0);
-
-			//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-			mtk_spi_write(0x00021d00, 0x01fb2300);
-			mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-			mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-			mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-			while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-				udelay(DELAY_US);
-			}
-			mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-			udelay(0);
-
-			//lcm_dcs_write_seq_static(ctx, 0X18, 0X22);
-			mtk_spi_write(0x00021d00, 0x22181500);
-			mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-			mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-			mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-			while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-				udelay(DELAY_US);
-			}
-			mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-			udelay(0);
-		} else if (tx_data_rate < 900) {
-		//90HZ
-			//lcm_dcs_write_seq_static(ctx, 0XFF, 0X25);
-			mtk_spi_write(0x00021d00, 0x25ff2300);
-			mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-			mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-			mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-			while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-				udelay(DELAY_US);
-			}
-			mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-			udelay(0);
-
-			//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-			mtk_spi_write(0x00021d00, 0x01fb2300);
-			mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-			mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-			mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-			while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-				udelay(DELAY_US);
-			}
-			mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-			udelay(0);
-
-			//lcm_dcs_write_seq_static(ctx, 0X18, 0X21);
-			mtk_spi_write(0x00021d00, 0x21181500);
-			mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-			mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-			mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-			while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-				udelay(DELAY_US);
-			}
-			mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-			udelay(0);
-		}
-	} else {
-		//60HZ
-		//lcm_dcs_write_seq_static(ctx, 0XFF, 0X25);
-		mtk_spi_write(0x00021d00, 0x25ff2300);
-		mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-		mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-		mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-		while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-			udelay(DELAY_US);
-		}
-		mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-		udelay(0);
-
-		//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-		mtk_spi_write(0x00021d00, 0x01fb2300);
-		mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-		mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-		mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-		while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-			udelay(DELAY_US);
-		}
-		mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-		udelay(0);
-
-		//lcm_dcs_write_seq_static(ctx, 0X18, 0X22);
-		mtk_spi_write(0x00021d00, 0x22181500);
-		mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-		mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-		mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-		while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-			udelay(DELAY_US);
-		}
-		mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-		udelay(0);
-	}
-
-	//lcm_dcs_write_seq_static(ctx, 0XFF, 0X10);
-	mtk_spi_write(0x00021d00, 0x10ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0XFB, 0X01);
-	mtk_spi_write(0x00021d00, 0x01fb2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//Set DSC ON/OFF
-	if (dsc_on) {
-		//lcm_dcs_write_seq_static(ctx, 0xC0, 0x03);
-		mtk_spi_write(0x00021d00, 0x03c02300);
-		mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-		mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-		mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-		while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-			DISPMSG("%s, status=0x%x\n",
-				__func__, mtk_spi_read((unsigned long)(&TX_REG[0]->DSI_TX_INTSTA)));
-			udelay(DELAY_US);
-		}
-		mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-		udelay(0);
-	} else {
-		//lcm_dcs_write_seq_static(ctx, 0xC0, 0x00);
-		mtk_spi_write(0x00021d00, 0x00c02300);
-		mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-		mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-		mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-		while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-			udelay(DELAY_US);
-		}
-		mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-		udelay(0);
-	}
-
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0x51, 0x00);
-	mtk_spi_write(0x00021d00, 0x00511500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0x35, 0x00);
-	mtk_spi_write(0x00021d00, 0x00351500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0x53, 0x24);
-	mtk_spi_write(0x00021d00, 0x24531500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0x55, 0x00);
-	mtk_spi_write(0x00021d00, 0x00551500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0xFF, 0x10);
-	mtk_spi_write(0x00021d00, 0x10ff2300);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	//lcm_dcs_write_seq_static(ctx, 0x11);
-	mtk_spi_write(0x00021d00, 0x00110500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-
-	msleep(120);
-	//lcm_dcs_write_seq_static(ctx, 0x29);
-	mtk_spi_write(0x00021d00, 0x00290500);
-	mtk_spi_write(0x00021060, 0x00000001); //DSI_CMDQ_CON
-	mtk_spi_write(0x00021000, 0x00000000); //DSI_START
-	mtk_spi_write(0x00021000, 0x00000001); //DSI_START
-	while ((mtk_spi_read(0x0002100c) & 0x2) != 0x2) { //wait dsi is not busy
-		udelay(DELAY_US);
-	}
-	mtk_spi_write(0x0002100c, 0xfffd); //write 0 clear
-	udelay(0);
-	DISPFUNCEND();
-}
-
 void dbg_set_cmdq_V2(enum DISP_BDG_ENUM module, void *cmdq,
 			unsigned int cmd, unsigned char count,
 		     unsigned char *para_list, unsigned char force_update)
@@ -3889,7 +2630,7 @@ int bdg_tx_init(enum DISP_BDG_ENUM module,
 	ret |= bdg_mipi_tx_dphy_clk_setting(module, cmdq, tx_params);
 	udelay(20);
 
-	ret |= bdg_tx_phy_config(module, cmdq, tx_params);
+	ret |= bdg_tx_phy_config(module, cmdq, tx_data_rate);
 	ret |= bdg_tx_txrx_ctrl(module, cmdq, tx_params);
 	ret |= bdg_tx_ps_ctrl(module, cmdq, tx_params);
 	ret |= bdg_tx_vdo_timing_set(module, cmdq, tx_params);
@@ -3911,7 +2652,7 @@ int bdg_tx_init(enum DISP_BDG_ENUM module,
 
 int bdg_tx_deinit(enum DISP_BDG_ENUM module, void *cmdq)
 {
-	int i;
+	unsigned int i;
 
 	DISPFUNCSTART();
 
@@ -4686,12 +3427,11 @@ int mipi_dsi_rx_mac_init(enum DISP_BDG_ENUM module,
 	DSI_OUTREG32(cmdq, DSI2_REG->DSI2_DEVICE_DDI_RDY_TO_CNT_OS, 0);
 	DSI_OUTREG32(cmdq, DSI2_REG->DSI2_DEVICE_DDI_RESP_TO_CNT_OS, 0);
 	DSI_OUTREG32(cmdq, DSI2_REG->DSI2_DEVICE_DDI_VALID_VC_CFG_OS, 0xf);
-	/* 0x1b for MMCLK 270M 0x37 for MMCLK 407M */
-#ifdef _90HZ_
-	DSI_OUTREG32(cmdq, DSI2_REG->DSI2_DEVICE_DDI_CLK_MGR_CFG_OS, 0x1b);
-#else
-	DSI_OUTREG32(cmdq, DSI2_REG->DSI2_DEVICE_DDI_CLK_MGR_CFG_OS, 0x37);
-#endif
+	/* 0x1b for MMCLK 270M 0x37 for MMCLK 405M */
+	if (MM_CLK == 270)
+		DSI_OUTREG32(cmdq, DSI2_REG->DSI2_DEVICE_DDI_CLK_MGR_CFG_OS, 0x1b);
+	else
+		DSI_OUTREG32(cmdq, DSI2_REG->DSI2_DEVICE_DDI_CLK_MGR_CFG_OS, 0x37);
 //	}
 
 	//video mode/ipi
@@ -6059,6 +4799,8 @@ int bdg_common_init(enum DISP_BDG_ENUM module,
 
 	// request eint irq
 //	bdg_request_eint_irq();
+	if (bdg_mipi_hopping)
+		bdg_mipi_clk_change_for_resume(0, 1);
 
 	DISPFUNCEND();
 
@@ -6169,7 +4911,8 @@ int bdg_common_init_for_rx_pat(enum DISP_BDG_ENUM module,
 	// DSI-TX setting
 	bdg_tx_init(module, config, NULL);
 	/* panel init*/
-	bdg_lcm_init(pgc->plcm, 1);
+	if (pgc != NULL)
+		bdg_lcm_init(pgc->plcm, 1);
 	bdg_tx_set_mode(module, cmdq, tx_params->mode);
 
 	DSI_OUTREG32(cmdq, TX_REG[0]->DSI_RESYNC_CON, 0x50007);
@@ -6445,12 +5188,14 @@ int bdg_mipi_clk_change(int msg, int en)
 	unsigned int dsi_hbp = 0; /* adaptive HBP value */
 
 	if (en) {
-		data_rate = 749;
+		data_rate = 750;
 		dsi_hbp = 0x20;
 	} else {
 		data_rate = 760;
 		dsi_hbp = 0x38;
 	}
+
+	bdg_mipi_hopping = en;
 
 	/* wait 6382 dsi revsync state */
 	polling_status();
@@ -6458,9 +5203,33 @@ int bdg_mipi_clk_change(int msg, int en)
 	/* change mipi clk & hbp porch params*/
 	bdg_dsi_mipi_clk_change(DISP_BDG_DSI0, NULL, data_rate);
 	bdg_dsi_porch_setting(DISP_BDG_DSI0, NULL, dsi_hbp);
+	bdg_tx_phy_config(DISP_BDG_DSI0, NULL, data_rate);
 
 	/* mipi clk setting need 28us */
 	udelay(28);
 
 	return 0;
 }
+
+int bdg_mipi_clk_change_for_resume(int msg, int en)
+{
+	unsigned int data_rate = 0;
+	unsigned int dsi_hbp = 0; /* adaptive HBP value */
+
+	if (en) {
+		data_rate = 750;
+		dsi_hbp = 0x20;
+	} else {
+		data_rate = 760;
+		dsi_hbp = 0x38;
+	}
+
+	/* change mipi clk & hbp porch params*/
+	bdg_dsi_mipi_clk_change(DISP_BDG_DSI0, NULL, data_rate);
+	bdg_dsi_porch_setting(DISP_BDG_DSI0, NULL, dsi_hbp);
+	bdg_tx_phy_config(DISP_BDG_DSI0, NULL, data_rate);
+
+	return 0;
+}
+
+

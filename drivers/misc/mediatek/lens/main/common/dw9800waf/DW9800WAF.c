@@ -130,13 +130,9 @@ static inline int getAFInfo(__user struct stAF_MotorInfo *pstMotorInfo)
 static int initdrv(void)
 {
 	int i4RetValue = 0;
-	char puSendCmdArray[5][2] = 
-	{
-	{0x02, 0x01}, 
-	{0x02, 0x00}, 
-	{0x02, 0x02}, 
-	{0x06, 0x40}, 
-	{0x07, 0x60}, 
+	char puSendCmdArray[7][2] = {
+	{0x02, 0x01}, {0x02, 0x00}, {0xFE, 0xFE},
+	{0x02, 0x02}, {0x06, 0x40}, {0x07, 0x60}, {0xFE, 0xFE},
 	};
 	unsigned char cmd_number;
 
@@ -145,19 +141,15 @@ static int initdrv(void)
 	LOG_INF("InitDrv[2] %p, %p\n", &(puSendCmdArray[2][0]),
 			puSendCmdArray[2]);
 
-	for (cmd_number = 0; cmd_number < 5; cmd_number++) 
-	{
-		if (puSendCmdArray[cmd_number][0] != 0xFE) 
-		{
+	for (cmd_number = 0; cmd_number < 7; cmd_number++) {
+		if (puSendCmdArray[cmd_number][0] != 0xFE) {
 			i4RetValue = i2c_master_send(g_pstAF_I2Cclient,
 					puSendCmdArray[cmd_number], 2);
 
 			if (i4RetValue < 0)
 				return -1;
-		} 
-		else
-		 {
-			udelay(1000);
+		} else {
+			udelay(100);
 		}
 	}
 
@@ -169,7 +161,6 @@ static inline int moveAF(unsigned long a_u4Position)
 {
 	int ret = 0;
 
-	printk("%s:a_u4Position=%d\n", __func__, a_u4Position);
 	if ((a_u4Position > g_u4AF_MACRO) || (a_u4Position < g_u4AF_INF)) {
 		LOG_INF("out of range\n");
 		return -EINVAL;

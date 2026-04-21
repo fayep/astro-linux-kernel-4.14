@@ -10,27 +10,32 @@
 # MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 # GNU General Public License for more details.
 
-obj-$(CONFIG_TRUSTKERNEL_TEE_SUPPORT) += tkcore.o
+ifneq ($(strip $(M)),)
+	obj-m += tkcore.o
+else
+	obj-y += tkcore.o
+endif
 
 M ?=$(srctree)/drivers/misc/mediatek/tkcore
 
-ccflags-y += \
-	-I$(M)/include/linux \
-	-I$(M)/include \
-	-I$(M)
+#ccflags-y+=-Werror
+ccflags-y += -I$(M)/include/linux
+ccflags-y += -I$(M)/include
+ccflags-y += -I$(M)
 
-tkcore-y := \
-	tee_core.o \
-	tee_context.o \
-	tee_session.o \
-	tee_shm.o \
-	tee_supp_com.o \
-	tee_sysfs.o \
-	tee_kernel_api.o \
-	tee_wait_queue.o \
-	tee_procfs.o \
-	tee_ta_mgmt.o \
-	pm.o
-
-tkcore-$(CONFIG_TRUSTKERNEL_TEE_FP_SUPPORT) += \
-	peridev.o
+tkcore-objs:= \
+		tee_core.o \
+		tee_context.o \
+		tee_session.o \
+		tee_shm.o \
+		tee_supp_com.o \
+		tee_sysfs.o \
+		tee_kernel_api.o \
+		tee_wait_queue.o \
+		tee_tui.o \
+		tee_tui_hal.o \
+		tee_procfs.o \
+		tee_ta_mgmt.o \
+		tee_clkmgr.o \
+		tee_fp.o \
+		pm.o \

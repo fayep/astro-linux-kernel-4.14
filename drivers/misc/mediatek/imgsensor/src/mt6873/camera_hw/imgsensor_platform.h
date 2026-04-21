@@ -11,5 +11,5 @@
  * GNU General Public License for more details.
  */
 
-//#define MIPI_SWITCH
+#define MIPI_SWITCH
 

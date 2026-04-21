@@ -242,12 +242,12 @@ int ddp_dsi_write_lcm_cmdq(enum DISP_MODULE_ENUM module,
 			struct cmdqRecStruct *cmdq,
 			unsigned char cmd, unsigned char count,
 			unsigned char *para_list);
+
 enum DSI_STATUS DSI_Start(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq);
 enum DSI_STATUS DSI_Stop(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq);
 enum DSI_STATUS DSI_Reset(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq);
-
 #ifdef CONFIG_MTK_HIGH_FRAME_RATE
 /*-------------------------------DynFPS start------------------------------*/
 unsigned int ddp_dsi_fps_change_index(

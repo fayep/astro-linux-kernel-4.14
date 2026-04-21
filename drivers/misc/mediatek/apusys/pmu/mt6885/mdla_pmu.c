@@ -591,7 +591,7 @@ void pmu_command_counter_prt(
 		return;
 	if ((uint64_t)base > (apusys_hd->cmd_entry + apusys_hd->cmd_size))
 		return;
-	if (apusys_hd->cmd_size < sizeof(uint16_t))
+	if (out_sz < sizeof(uint16_t))
 		return;
 	out_length = (out_sz - sizeof(uint16_t)) / repeat_sz;
 	if (loop_count > MDLA_PMU_COUNTERS)

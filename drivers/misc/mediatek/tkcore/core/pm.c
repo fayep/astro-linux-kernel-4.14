@@ -75,7 +75,7 @@ static void tee_post_suspend(void)
 static int tee_pm_suspend_notifier(struct notifier_block *nb,
 		unsigned long event, void *dummy)
 {
-	int r = 0;
+	int r;
 
 	switch (event) {
 	case PM_SUSPEND_PREPARE:

@@ -51,16 +51,9 @@ int tee_clkmgr_register(const char *clkname, int master_id,
 
 #define TEE_CLKMGR_TOKEN_NOT_LEGACY	(0x1)
 
-#define TEE_CLKMGR_TOKEN_ID_MASK    (0x7fffu)
 #define TEE_CLKMGR_TOKEN_ID_SHIFT	(1)
-#define TEE_CLKMGR_TOKEN_ID(token)  \
-    (((token) >> TEE_CLKMGR_TOKEN_ID_SHIFT) & TEE_CLKMGR_TOKEN_ID_MASK)
-
 #define TEE_CLKMGR_TOKEN_TYPE_MASK	(0xffffu)
 #define TEE_CLKMGR_TOKEN_TYPE_SHIFT	(16)
-#define TEE_CLKMGR_TOKEN_TYPE(token)  \
-    (((token) >> TEE_CLKMGR_TOKEN_TYPE_SHIFT) & TEE_CLKMGR_TOKEN_TYPE_MASK)
-
 #define TEE_CLKMGR_TOKEN(type, id)	\
 	(((type) << TEE_CLKMGR_TOKEN_TYPE_SHIFT) | \
 	((id) << TEE_CLKMGR_TOKEN_ID_SHIFT) | \

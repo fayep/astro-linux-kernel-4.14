@@ -10,18 +10,21 @@
 # MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
 # GNU General Public License for more details.
 
-obj-$(CONFIG_TRUSTKERNEL_TEE_SUPPORT) += tkcore_drv.o
+ifneq ($(strip $(M)),)
+	obj-m += tkcore_drv.o
+else
+	obj-y += tkcore_drv.o
+endif
 
 M ?= $(srctree)/drivers/misc/mediatek/tkcore
 
-ccflags-y += \
-	-I$(M)/include/arm_common \
-	-I$(M)/include/linux \
-	-I$(M)/include \
-	-I$(M)/core
+ccflags-y += -I$(M)/include/arm_common
+ccflags-y += -I$(M)/include/linux
+ccflags-y += -I$(M)/include
+ccflags-y += -I$(M)/core
 
-tkcore_drv-y := \
-	tee_tz_drv.o \
-	tee_smc_xfer.o \
-	tee_mem.o \
-	handle.o
+tkcore_drv-objs:= \
+		tee_tz_drv.o \
+		tee_smc_xfer.o \
+		tee_mem.o \
+		handle.o

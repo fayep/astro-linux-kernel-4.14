@@ -20,7 +20,8 @@
 
 #define PT_DLPT_BRINGUP 0
 
-#if defined(CONFIG_FPGA_EARLY_PORTING) || PT_DLPT_BRINGUP
+//#ifndef OPLUS_FEATURE_CHG_BASIC
+//#if defined(CONFIG_FPGA_EARLY_PORTING) || PT_DLPT_BRINGUP
 /* Define for disable low battery protect feature,
  * default no define for enable low battery protect.
  */
@@ -34,14 +35,23 @@
 
 /*Define for DLPT*/
 #define DISABLE_DLPT_FEATURE
-#endif /* defined(CONFIG_FPGA_EARLY_PORTING) || PT_DLPT_BRINGUP */
+//#endif /* defined(CONFIG_FPGA_EARLY_PORTING) || PT_DLPT_BRINGUP */
+//#endif /* OPLUS_FEATURE_CHG_BASIC */
 
+#ifndef OPLUS_FEATURE_CHG_BASIC
 #define POWER_UVLO_VOLT_LEVEL 2600
+#else /*OPLUS_FEATURE_CHG_BASIC*/
+#define POWER_UVLO_VOLT_LEVEL 2800
+#endif /*OPLUS_FEATURE_CHG_BASIC*/
 #define IMAX_MAX_VALUE 5500
 
 #define POWER_INT0_VOLT 3400
 #define POWER_INT1_VOLT 3250
 #define POWER_INT2_VOLT 3100
+
+#define POWER_INT0_VOLT_EXT 3700
+#define POWER_INT1_VOLT_EXT 3550
+#define POWER_INT2_VOLT_EXT 1000
 
 #define POWER_BAT_OC_CURRENT_H    4670
 #define POWER_BAT_OC_CURRENT_L    5500

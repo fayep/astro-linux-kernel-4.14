@@ -24,9 +24,6 @@
  */
 #define EXT_SPK_AMP_W_NAME "Ext_Speaker_Amp"
 
-extern int aeon_gpio_set(const char *name);
-extern unsigned char IsAeonHdmi;
-
 static const char * const ext_spk_mode_str[] = {"Disable", "Enable"};
 static const char *const mt6873_spk_type_str[] = {MTK_SPK_NOT_SMARTPA_STR,
 						  MTK_SPK_RICHTEK_RT5509_STR,
@@ -57,7 +54,84 @@ static const struct soc_enum mt6873_spk_type_enum[] = {
 	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(mt6873_spk_i2s_type_str),
 			    mt6873_spk_i2s_type_str),
 };
+#ifdef CONFIG_SND_SOC_CODEC_AW87339
+extern unsigned char aw87339_audio_spk_if_kspk(void);
+extern unsigned char aw87339_audio_spk_if_off(void);
+#endif  /*CONFIG_SND_SOC_CODEC_AW87339*/
 
+
+#ifdef OPLUS_BUG_COMPATIBILITY
+enum oplus_pa_type_def {
+	OPLUS_PA_NXP = 0,
+	OPLUS_PA_AWINIC,
+	OPLUS_PA_TYPE_NUM
+};
+static int oplus_pa_type = OPLUS_PA_NXP;
+
+//if more config values, set a bigger number
+#define AUDIO_EXTERN_CONFIG_MAX_NUM  4
+#define OPLUS_PA_TYPE_OFFSET 0
+int audio_extern[AUDIO_EXTERN_CONFIG_MAX_NUM] = {0};
+
+static int read_audio_extern_config_dts(struct platform_device *pdev)
+{
+	int ret;
+	int count, i;
+	count = of_property_count_u32_elems(pdev->dev.of_node, "audio_extern_config");
+	if (count <= 0) {
+		dev_err(&pdev->dev, "%s: no property match audio_extern_config\n", __func__);
+		return -ENODATA;
+	} else if (count > AUDIO_EXTERN_CONFIG_MAX_NUM) {
+		dev_err(&pdev->dev, "%s: audio_extern_config num=%d > %d(max numbers)\n",
+				__func__, count, AUDIO_EXTERN_CONFIG_MAX_NUM);
+		return -EINVAL;
+	}
+
+	ret = of_property_read_u32_array(pdev->dev.of_node, "audio_extern_config",
+			audio_extern, count);
+	if (ret) {
+		dev_err(&pdev->dev, "%s: read audio_extern_config error = %d\n", __func__, ret);
+		return ret;
+	}
+	for (i = 0; i < count; i++) {
+		dev_info(&pdev->dev, "%s: audio_extern[%d] = %d\n",
+				__func__, i ,audio_extern[i]);
+	}
+
+	if (OPLUS_PA_TYPE_OFFSET < count) {
+		oplus_pa_type = audio_extern[OPLUS_PA_TYPE_OFFSET];
+		dev_info(&pdev->dev, "%s: pa_type = audio_extern[%d] = %d\n",
+				__func__, OPLUS_PA_TYPE_OFFSET , oplus_pa_type);
+	}
+
+	return ret;
+}
+
+static int mt6873_audio_extern_config_get(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_value *ucontrol)
+{
+	int i;
+
+	for (i = 0; i < AUDIO_EXTERN_CONFIG_MAX_NUM; i++) {
+		ucontrol->value.integer.value[i] = audio_extern[i];
+		pr_info("%s(), OPLUS_AUDIO_EXTERN_CONFIG get value(%d) = %d",
+				__func__, i, audio_extern[i]);
+	}
+
+	return 0;
+}
+
+static int mt6873_audio_extern_config_ctl(struct snd_kcontrol *kcontrol,
+			       struct snd_ctl_elem_info *uinfo)
+{
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+	uinfo->count = AUDIO_EXTERN_CONFIG_MAX_NUM;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = 0x7fffffff; /* 32 bit value,  */
+
+	return 0;
+}
+#endif  /*OPLUS_BUG_COMPATIBILITY*/
 static int mt6873_spk_type_get(struct snd_kcontrol *kcontrol,
 			       struct snd_ctl_elem_value *ucontrol)
 {
@@ -123,15 +197,19 @@ static int mt6873_mt6359_spk_amp_event(struct snd_soc_dapm_widget *w,
 	switch (event) {
 	case SND_SOC_DAPM_POST_PMU:
 		/* spk amp on control */
-		if (IsAeonHdmi == 0){
-			aeon_gpio_set("aeon_spk_en1");
+#ifdef CONFIG_SND_SOC_CODEC_AW87339
+		if (OPLUS_PA_AWINIC == oplus_pa_type) {
+			aw87339_audio_spk_if_kspk();
 		}
+#endif  /*CONFIG_SND_SOC_CODEC_AW87339*/
 		break;
 	case SND_SOC_DAPM_PRE_PMD:
 		/* spk amp off control */
-		if (IsAeonHdmi == 0){
-			aeon_gpio_set("aeon_spk_en0");
+#ifdef CONFIG_SND_SOC_CODEC_AW87339
+		if (OPLUS_PA_AWINIC == oplus_pa_type) {
+			aw87339_audio_spk_if_off();
 		}
+#endif  /*CONFIG_SND_SOC_CODEC_AW87339*/
 		break;
 	default:
 		break;
@@ -160,6 +238,15 @@ static const struct snd_kcontrol_new mt6873_mt6359_controls[] = {
 		     mt6873_spk_i2s_in_type_get, NULL),
 	SOC_ENUM_EXT("EXT_SPEAKER_MODE", ext_spk_mode_enum[0],
 		     ext_spk_mode_get, ext_spk_mode_set),
+	#ifdef OPLUS_BUG_COMPATIBILITY
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "OPLUS_AUDIO_EXTERN_CONFIG",
+		.access = SNDRV_CTL_ELEM_ACCESS_READ,
+		.info = mt6873_audio_extern_config_ctl,
+		.get = mt6873_audio_extern_config_get
+	},
+	#endif //OPLUS_BUG_COMPATIBILITY
 };
 
 /*
@@ -1128,6 +1215,13 @@ static struct snd_soc_dai_link mt6873_mt6359_dai_links[] = {
 		.codec_name = "snd-soc-dummy",
 		.codec_dai_name = "snd-soc-dummy-dai",
 	},
+	{
+		.name = "DSP_Playback_Fm_Adsp",
+		.stream_name = "DSP_Playback_Fm_Adsp",
+		.cpu_dai_name = "audio_task_fm_adsp_dai",
+		.codec_name = "snd-soc-dummy",
+		.codec_dai_name = "snd-soc-dummy-dai",
+	},
 #endif
 #ifdef CONFIG_MTK_VOW_SUPPORT
 	{
@@ -1145,6 +1239,16 @@ static struct snd_soc_dai_link mt6873_mt6359_dai_links[] = {
 		.stream_name = "SCP_SPK_Playback",
 		.cpu_dai_name = "snd-soc-dummy-dai",
 		.platform_name = "snd_scp_spk",
+		.codec_name = "snd-soc-dummy",
+		.codec_dai_name = "snd-soc-dummy-dai",
+	},
+#endif
+#if defined(CONFIG_MTK_ULTRASND_PROXIMITY)
+	{
+		.name = "SCP_ULTRA_Playback",
+		.stream_name = "SCP_ULTRA_Playback",
+		.cpu_dai_name = "snd-soc-dummy-dai",
+		.platform_name = "snd_scp_ultra",
 		.codec_name = "snd-soc-dummy",
 		.codec_dai_name = "snd-soc-dummy-dai",
 	},
@@ -1173,6 +1277,9 @@ static int mt6873_mt6359_dev_probe(struct platform_device *pdev)
 	int ret, i;
 	int spk_out_dai_link_idx, spk_iv_dai_link_idx;
 	const char *name;
+#ifdef OPLUS_BUG_COMPATIBILITY
+	read_audio_extern_config_dts(pdev);
+#endif  /*OPLUS_BUG_COMPATIBILITY*/
 
 	ret = mtk_spk_update_info(card, pdev,
 				  &spk_out_dai_link_idx, &spk_iv_dai_link_idx,

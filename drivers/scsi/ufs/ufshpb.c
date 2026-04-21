@@ -52,6 +52,9 @@ static int ufshpb_create_sysfs(struct ufsf_feature *ufsf,
 			       struct ufshpb_lu *hpb);
 static int ufshpb_remove_sysfs(struct ufshpb_lu *hpb);
 
+static int create_hpbfn_enable_proc(void);
+static void remove_hpbfn_enable_proc(void);
+
 static inline void
 ufshpb_get_pos_from_lpn(struct ufshpb_lu *hpb, unsigned long lpn, int *rgn_idx,
 			int *srgn_idx, int *offset)
@@ -1723,6 +1726,7 @@ void ufshpb_rsp_upiu(struct ufsf_feature *ufsf, struct ufshcd_lrb *lrbp)
 {
 	struct ufshpb_lu *hpb;
 	struct ufshpb_rsp_field *rsp_field;
+	struct ufshpb_rsp_field sense_data;
 	int data_seg_len, ret;
 
 	data_seg_len = be32_to_cpu(lrbp->ucd_rsp_ptr->header.dword_2)
@@ -1746,7 +1750,9 @@ void ufshpb_rsp_upiu(struct ufsf_feature *ufsf, struct ufshcd_lrb *lrbp)
 		goto put_hpb;
 	}
 
-	rsp_field = ufshpb_get_hpb_rsp(lrbp);
+	memcpy(&sense_data, &lrbp->ucd_rsp_ptr->sr.sense_data_len,
+		sizeof(struct ufshpb_rsp_field));
+	rsp_field = &sense_data;
 
 	if (ufshpb_may_field_valid(lrbp, rsp_field)) {
 		WARN_ON(rsp_field->additional_len != DEV_ADDITIONAL_LEN);
@@ -2510,6 +2516,22 @@ static void ufshpb_init_lu_constant(struct ufshpb_dev_info *hpb_dev_info,
 	/* relation : lu <-> region <-> sub region <-> entry */
 	entries_per_rgn = rgn_mem_size / HPB_ENTRY_SIZE;
 	hpb->entries_per_srgn = hpb->srgn_mem_size / HPB_ENTRY_SIZE;
+#if BITS_PER_LONG == 32
+	hpb->srgns_per_rgn = div_u64(rgn_mem_size, hpb->srgn_mem_size);
+
+	/*
+	 * regions_per_lu = (lu_num_blocks * 4096) / region_unit_size
+	 *	          = (lu_num_blocks * HPB_ENTRY_SIZE) / region_mem_size
+	 */
+	hpb->rgns_per_lu =
+		div_u64(((unsigned long long)hpb->lu_num_blocks
+		 + (rgn_mem_size / HPB_ENTRY_SIZE) - 1),
+		 (rgn_mem_size / HPB_ENTRY_SIZE));
+	hpb->srgns_per_lu =
+		div_u64(((unsigned long long)hpb->lu_num_blocks
+		 + (hpb->srgn_mem_size / HPB_ENTRY_SIZE) - 1),
+		(hpb->srgn_mem_size / HPB_ENTRY_SIZE));
+#else
 	hpb->srgns_per_rgn = rgn_mem_size / hpb->srgn_mem_size;
 
 	/*
@@ -2524,6 +2546,7 @@ static void ufshpb_init_lu_constant(struct ufshpb_dev_info *hpb_dev_info,
 		((unsigned long long)hpb->lu_num_blocks
 		 + (hpb->srgn_mem_size / HPB_ENTRY_SIZE) - 1)
 		/ (hpb->srgn_mem_size / HPB_ENTRY_SIZE);
+#endif
 
 	/* mempool info */
 	hpb->mpage_bytes = OS_PAGE_SIZE;
@@ -2822,6 +2845,7 @@ static void ufshpb_error_handler(struct work_struct *work)
 	ufshpb_release(ufsf, HPB_FAILED);
 }
 
+extern int ufsplus_hpb_status;
 static int ufshpb_init(struct ufsf_feature *ufsf)
 {
 	int lun, ret;
@@ -2848,6 +2872,8 @@ static int ufshpb_init(struct ufsf_feature *ufsf)
 				goto out_free_mem;
 		}
 		hpb_enabled_lun++;
+		if(hpb_enabled_lun)
+			ufsplus_hpb_status = 1;
 	}
 
 	if (hpb_enabled_lun == 0) {
@@ -2867,6 +2893,7 @@ static int ufshpb_init(struct ufsf_feature *ufsf)
 		if (ufsf->ufshpb_lup[lun])
 			INFO_MSG("UFSHPB LU %d working", lun);
 
+	create_hpbfn_enable_proc();
 	return 0;
 out_free_mem:
 	seq_scan_lu(lun)
@@ -3002,6 +3029,7 @@ void ufshpb_release(struct ufsf_feature *ufsf, int state)
 	RELEASE_INFO("kref count %d",
 		     atomic_read(&ufsf->ufshpb_kref.refcount.refs));
 
+	remove_hpbfn_enable_proc();
 	seq_scan_lu(lun) {
 		hpb = ufsf->ufshpb_lup[lun];
 
@@ -3771,4 +3799,81 @@ static int ufshpb_remove_sysfs(struct ufshpb_lu *hpb)
 	kobject_del(&hpb->kobj);
 
 	return 0;
+}
+
+static inline void hpbfn_enable_ctrl(struct ufshpb_lu *hpb, long val)
+{
+	switch (val) {
+	case 0:
+		hpb->force_map_req_disable = true;
+		hpb->force_disable = true;
+		break;
+	case 1:
+		hpb->force_map_req_disable = false;
+		hpb->force_disable = false;
+		break;
+	case 2:
+		ufshpb_failed(hpb, __func__);
+		break;
+	default:
+		break;
+	}
+
+	return;
+}
+
+static ssize_t hpbfn_enable_write(struct file *filp, const char *ubuf,
+				  size_t cnt, loff_t *data)
+{
+	char buf[64] = {0};
+	long val = 0;
+	int ret = 0;
+	int lun;
+
+	if (!ufsf_para.ufsf)
+		return -EFAULT;
+	if (cnt >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(&buf, ubuf, cnt))
+		return -EFAULT;
+	buf[cnt] = 0;
+
+	ret = kstrtoul(buf, 0, (unsigned long *)&val);
+	if (ret < 0)
+		return ret;
+
+	seq_scan_lu(lun) {
+		if (ufsf_para.ufsf->ufshpb_lup[lun])
+			hpbfn_enable_ctrl(ufsf_para.ufsf->ufshpb_lup[lun],
+					  val);
+	}
+
+	return cnt;
+}
+
+static const struct file_operations hpbfn_enable_fops = {
+	.write = hpbfn_enable_write,
+};
+
+static int create_hpbfn_enable_proc(void)
+{
+	struct proc_dir_entry *d_entry;
+
+	if (!ufsf_para.ctrl_dir)
+		return -EFAULT;
+
+	d_entry = proc_create("hpbfn_enable", S_IWUGO, ufsf_para.ctrl_dir,
+			      &hpbfn_enable_fops);
+	if(!d_entry)
+		return -ENOMEM;
+
+	return 0;
+}
+
+static void remove_hpbfn_enable_proc(void)
+{
+	if (ufsf_para.ctrl_dir)
+		remove_proc_entry("hpbfn_enable", ufsf_para.ctrl_dir);
+
+	return;
 }

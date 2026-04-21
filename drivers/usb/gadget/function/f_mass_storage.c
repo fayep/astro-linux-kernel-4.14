@@ -2890,7 +2890,7 @@ void fsg_common_set_inquiry_string(struct fsg_common *common, const char *vn,
 		 "%-8s%-16s%04x", vn ?: "Linux",
 		 /* Assume product name dependent on the first LUN */
 		 pn ?: ((*common->luns)->cdrom
-		     ? "R"
+		     ? "File-CD Gadget"
 		     : "File-Stor Gadget"),
 		 i);
 }

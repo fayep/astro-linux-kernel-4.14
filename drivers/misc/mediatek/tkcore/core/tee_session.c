@@ -23,6 +23,7 @@
 
 #include "tee_shm.h"
 #include "tee_core_priv.h"
+#include "tee_tui_hal.h"
 
 static int _init_tee_cmd(struct tee_session *sess, struct tee_cmd_io *cmd_io,
 			 struct tee_cmd *cmd);
@@ -266,6 +267,92 @@ exit:
 	return ret;
 }
 
+static int tee_do_kernel_cancel_cmd(struct tee_session *sess,
+					struct tee_cmd_io *k_cmd)
+{
+	int ret = -EINVAL;
+	struct tee *tee;
+	struct tee_context *ctx;
+	struct tee_cmd cmd;
+
+	WARN_ON(!sess->ctx);
+	WARN_ON(!sess->ctx->tee);
+	ctx = sess->ctx;
+	tee = sess->ctx->tee;
+
+
+	WARN_ON(!sess->sessid);
+
+	if ((k_cmd == NULL || k_cmd->op == NULL) || (k_cmd->uuid != NULL) ||
+		(k_cmd->data != NULL) || (k_cmd->data_size != 0)) {
+		pr_err(
+			"op or/and data parameters are not valid\n");
+		goto exit;
+	}
+
+	cmd.cmd = k_cmd->cmd;
+	cmd.origin = TEEC_ORIGIN_TEE;
+	cmd.err = TEEC_ERROR_BAD_PARAMETERS;
+
+	cmd.param.type_original = 0;
+
+	ret = tee->ops->cancel(sess, &cmd);
+
+	if (ret)
+		pr_err("tee_cancel failed\n");
+
+exit:
+	return ret;
+}
+
+DECLARE_COMPLETION(io_comp);
+static int flag_tui_obj;
+
+struct tui_obj {
+	struct tee_cmd_io op;
+	struct tee_session *sess;
+	uint32_t cmd_id;
+	uint32_t status;
+	struct mutex lock;
+} g_tui_obj;
+
+static uint32_t send_cmd_to_user(uint32_t command_id)
+{
+	uint32_t ret = 0;
+
+	g_tui_obj.cmd_id = command_id;
+	complete(&io_comp);
+
+	return ret;
+}
+
+bool teec_notify_event(uint32_t event_type)
+{
+	bool ret = false;
+
+	/* Cancel the TUI session if exists */
+	if (g_tui_obj.status)
+		ret = tee_do_kernel_cancel_cmd(g_tui_obj.sess, &g_tui_obj.op);
+
+	return ret;
+}
+EXPORT_SYMBOL(teec_notify_event);
+
+int teec_wait_cmd(uint32_t *cmd_id)
+{
+	/* Wait for signal from DCI handler */
+	wait_for_completion(&io_comp);
+#ifdef INIT_COMPLETION
+	INIT_COMPLETION(io_comp);
+#else
+	io_comp.done = 0;
+#endif
+
+	*cmd_id = g_tui_obj.cmd_id;
+	return 0;
+}
+EXPORT_SYMBOL(teec_wait_cmd);
+
 static long tee_session_internal_ioctl(struct tee_session *sess,
 					unsigned int cmd, unsigned long arg)
 {
@@ -283,6 +370,68 @@ static long tee_session_internal_ioctl(struct tee_session *sess,
 	case TEE_REQUEST_CANCELLATION_IOC:
 		ret = tee_do_cancel_cmd(sess,
 			(struct tee_cmd_io __user *) arg);
+		break;
+	case TEE_TUI_OPEN_SESSION_IOC:
+		pr_debug("TEE_TUI_OPEN_SESSION_IOC.\n");
+		if (flag_tui_obj == 0) {
+			mutex_init(&g_tui_obj.lock);
+			flag_tui_obj = 1;
+		}
+		mutex_lock(&g_tui_obj.lock);
+		if (g_tui_obj.status != 0 ||
+			(struct tee_cmd_io __user *)arg == NULL) {
+			ret = -EBUSY;
+			mutex_unlock(&g_tui_obj.lock);
+			pr_warn(
+				"TEE_TUI_OPEN_SESSION_IOC: tui busy or invalid argument\n");
+			break;
+		}
+		if (tee_copy_from_user(sess->ctx, &g_tui_obj.op, (void *)arg,
+					sizeof(struct tee_cmd_io))) {
+			ret = -EINVAL;
+			mutex_unlock(&g_tui_obj.lock);
+			break;
+		}
+		/* reset part of op */
+		g_tui_obj.op.uuid = NULL;
+		g_tui_obj.op.data = NULL;
+		g_tui_obj.op.data_size = 0;
+
+		g_tui_obj.sess = sess;
+		g_tui_obj.status = 1;
+		mutex_unlock(&g_tui_obj.lock);
+		/* Start android TUI activity */
+		ret = send_cmd_to_user(TEEC_TUI_CMD_START_ACTIVITY);
+		if (ret != 0) {
+			mutex_lock(&g_tui_obj.lock);
+			g_tui_obj.status = 0;
+			mutex_unlock(&g_tui_obj.lock);
+			break;
+		}
+		/* Deactivate linux UI drivers */
+		ret = hal_tui_deactivate();
+		if (ret != 0) {
+			mutex_lock(&g_tui_obj.lock);
+			g_tui_obj.status = 0;
+			mutex_unlock(&g_tui_obj.lock);
+			send_cmd_to_user(TEEC_TUI_CMD_STOP_ACTIVITY);
+			break;
+		}
+		break;
+	case TEE_TUI_CLOSE_SESSION_IOC:
+		pr_debug(
+			"TEE_TUI_CLOSE_SESSION_IOC.\n");
+		if (flag_tui_obj == 0) {
+			mutex_init(&g_tui_obj.lock);
+			flag_tui_obj = 1;
+		}
+		mutex_lock(&g_tui_obj.lock);
+		g_tui_obj.status = 0;
+		mutex_unlock(&g_tui_obj.lock);
+		/* Activate linux UI drivers */
+		ret = hal_tui_activate();
+		/* Stop android TUI activity */
+		ret = send_cmd_to_user(TEEC_TUI_CMD_STOP_ACTIVITY);
 		break;
 	default:
 		ret = -EINVAL;
@@ -315,6 +464,7 @@ static long tee_session_compat_ioctl(struct file *filp, unsigned int cmd,
 	switch (cmd) {
 	case TEE_INVOKE_COMMAND_IOC:
 	case TEE_REQUEST_CANCELLATION_IOC:
+	case TEE_TUI_OPEN_SESSION_IOC:
 		if (convert_compat_tee_cmd((struct tee_cmd_io __user *) arg))
 			return -EFAULT;
 		break;
@@ -524,47 +674,6 @@ static int _init_tee_cmd(struct tee_session *sess, struct tee_cmd_io *cmd_io,
 	cmd->err = TEEC_ERROR_BAD_PARAMETERS;
 	cmd_io->origin = cmd->origin;
 	cmd_io->err = cmd->err;
-
-	if (cmd_io->data == NULL) {
-		cmd->connection_method = TEEC_LOGIN_PUBLIC;
-		cmd->connection_data = 0;
-	} else if (cmd_io->data_size >= sizeof(uint32_t)) {
-		if (tee_context_copy_from_client(ctx,
-				&cmd->connection_method,
-				cmd_io->data, sizeof(uint32_t))) {
-			return -EFAULT;
-		}
-
-		switch (cmd->connection_method) {
-			case TEEC_LOGIN_PUBLIC:
-			case TEEC_LOGIN_USER:
-			case TEEC_LOGIN_APPLICATION:
-			case TEEC_LOGIN_USER_APPLICATION:
-				cmd->connection_data = 0;
-				break;
-
-			case TEEC_LOGIN_GROUP:
-			case TEEC_LOGIN_GROUP_APPLICATION:
-				if (cmd_io->data_size !=
-						sizeof(uint32_t) + sizeof(uint32_t)) {
-					pr_warn("tkcoredrv: invalid login group size\n");
-					return -EINVAL;
-				}
-
-				if (tee_context_copy_from_client(ctx,
-						(void *) &cmd->connection_data,
-						(void *) (((unsigned char *) cmd_io->data) + sizeof(uint32_t)),
-						sizeof(uint32_t))) {
-					return -EFAULT;
-				}
-				break;
-			default:
-				return -EINVAL;
-		}
-	} else {
-		pr_warn("tkcoredrv: invalid connection data size\n");
-		return -EINVAL;
-	}
 
 	if (tee_context_copy_from_client(ctx, &op, cmd_io->op, sizeof(op)))
 		goto out;

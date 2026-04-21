@@ -46,6 +46,7 @@
 #include "ddp_clkmgr.h"
 #include "primary_display.h"
 
+
 #if defined(CONFIG_MTK_SMI_EXT)
 #include <smi_public.h>
 #endif
@@ -810,7 +811,7 @@ static void dsi_wait_not_busy(enum DISP_MODULE_ENUM module,
 enum DSI_STATUS DSI_BIST_Pattern_Test(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq, bool enable, unsigned int color)
 {
-	int i = 0;
+	unsigned int i = 0;
 
 	for (i = DSI_MODULE_BEGIN(module); i <= DSI_MODULE_END(module); i++) {
 		if (enable) {
@@ -863,7 +864,6 @@ int ddp_dsi_set_bdg_porch_setting(enum DISP_MODULE_ENUM module, void *handle,
 	setvfp[3] = value & 0xff;
 	setvfp[4] = (value & 0xff00) >> 8;
 
-
 	DSI_send_cmd_cmd(handle, DISP_MODULE_DSI0, 1, 0x79, 0x28, 7,
 			setvfp, 1);
 
@@ -879,7 +879,8 @@ int ddp_dsi_porch_setting(enum DISP_MODULE_ENUM module, void *handle,
 		if (type == DSI_VFP) {
 			DISPINFO("set dsi%d vfp to %d\n", i, value);
 			DSI_OUTREG32(handle, &DSI_REG[i]->DSI_VFP_NL, value);
-			if (bdg_is_bdg_connected() == 1)
+			if (pgc != NULL && pgc->vfp_chg_sync_bdg
+					&& bdg_is_bdg_connected() == 1)
 				ddp_dsi_set_bdg_porch_setting(module, handle, value);
 		}
 		if (type == DSI_VSA) {
@@ -943,7 +944,7 @@ static void DSI_Get_Porch_Addr(enum DISP_MODULE_ENUM module,
 void DSI_Config_VDO_Timing_with_DSC(enum DISP_MODULE_ENUM module,
 	struct cmdqRecStruct *cmdq, struct LCM_DSI_PARAMS *dsi_params)
 {
-	int i = 0;
+	unsigned int i = 0;
 	unsigned int dsiTmpBufBpp;
 	unsigned int lanes = dsi_params->LANE_NUM;
 	unsigned int t_vfp, t_vbp, t_vsa;
@@ -1387,13 +1388,15 @@ enum DSI_STATUS DSI_PS_Control(enum DISP_MODULE_ENUM module,
 	int h)
 {
 	int i = 0;
+	int dsi_ps = 0;
 	unsigned int ps_sel_bitvalue = 0;
 	unsigned int ps_wc_adjust = 0;
 	unsigned int ps_wc = 0;
 
 	/* TODO: parameter checking */
-	ASSERT((int)(dsi_params->PS) <= (int)PACKED_PS_18BIT_RGB666);
-	if ((int)(dsi_params->PS) > (int)(LOOSELY_PS_24BIT_RGB666))
+	dsi_ps = (int)(dsi_params->PS);
+	ASSERT(dsi_ps <= (int)PACKED_PS_18BIT_RGB666);
+	if (dsi_ps > (int)(LOOSELY_PS_24BIT_RGB666))
 		ps_sel_bitvalue = (5 - dsi_params->PS);
 	else
 		ps_sel_bitvalue = dsi_params->PS;
@@ -1590,7 +1593,7 @@ static void _DSI_PHY_clk_setting(enum DISP_MODULE_ENUM module,
 {
 	int i = 0;
 	unsigned int j = 0;
-	unsigned int data_Rate;
+	unsigned int data_Rate = 0;
 	unsigned int pcw_ratio = 0;
 	unsigned int posdiv = 0;
 	unsigned int prediv = 0;
@@ -1951,16 +1954,50 @@ void DSI_MIPI_clk_change(enum DISP_MODULE_ENUM module, void *cmdq, int clk)
 int mipi_clk_change(int msg, int en)
 {
 	struct cmdqRecStruct *handle = NULL;
+	struct LCM_DSI_PARAMS *dsi_params =
+			&(_dsi_context[0].dsi_params);
 
 	DISPMSG("%s,msg=%d,en=%d\n", __func__, msg, en);
 
 	_primary_path_lock(__func__);
+	if (dsi_params->mode == CMD_MODE)
+		primary_display_idlemgr_kick(__func__, 0);
 
 	if (en) {
 		if (!strcmp(mtkfb_lcm_name,
 		"nt35521_hd_dsi_vdo_truly_rt5081_drv")) {
 			def_data_rate = 460;
-			def_dsi_hbp = 0xD2; /* adaptive HBP value */
+			if (dsi_params->mode != CMD_MODE)
+				def_dsi_hbp = 0xD2; /* adaptive HBP value */
+#ifdef OPLUS_BUG_STABILITY
+		} else if (dsi_params->dynamic_switch_mipi == 1) {
+			unsigned int hbp_wc;
+			unsigned int dsiTmpBufBpp;
+
+			//def_dsi_hbp = 0xD2; /* adaptive HBP value */
+			if ((dsi_params->data_format).format == LCM_DSI_FORMAT_RGB565)
+				dsiTmpBufBpp = 2;
+			else
+				dsiTmpBufBpp = 3;
+
+			if (dsi_params->mode == SYNC_EVENT_VDO_MODE ||
+				dsi_params->mode == BURST_VDO_MODE ||
+				dsi_params->switch_mode == SYNC_EVENT_VDO_MODE ||
+				dsi_params->switch_mode == BURST_VDO_MODE) {
+
+				hbp_wc = ((dsi_params->horizontal_backporch_dyn+
+					dsi_params->horizontal_sync_active_dyn) *
+					dsiTmpBufBpp - 10);
+			} else {
+				hbp_wc =
+				(dsi_params->horizontal_backporch_dyn * dsiTmpBufBpp - 10);
+				}
+			hbp_wc = ALIGN_TO((hbp_wc), 4);
+			def_dsi_hbp = hbp_wc;
+			def_data_rate = dsi_params->data_rate_dyn;
+
+			pr_err("%s, name=%s, def_dsi_hbp=%d, def_data_rate=%d\n", __func__, mtkfb_lcm_name, def_dsi_hbp,def_data_rate);
+#endif
 		} else {
 			DISPERR("%s,lcm(%s) not support change mipi clock\n",
 				__func__, mtkfb_lcm_name);
@@ -1978,39 +2015,50 @@ int mipi_clk_change(int msg, int en)
 		unsigned int dsiTmpBufBpp;
 		unsigned int hbp_wc;
 
-		if ((dsi_params->data_format).format == LCM_DSI_FORMAT_RGB565)
-			dsiTmpBufBpp = 2;
-		else
-			dsiTmpBufBpp = 3;
-
-		if (dsi_params->mode == SYNC_EVENT_VDO_MODE ||
-			dsi_params->mode == BURST_VDO_MODE ||
-			dsi_params->switch_mode == SYNC_EVENT_VDO_MODE ||
-			dsi_params->switch_mode == BURST_VDO_MODE) {
-
-			hbp_wc = ((dsi_params->horizontal_backporch +
-				dsi_params->horizontal_sync_active) *
-				dsiTmpBufBpp - 10);
-		} else {
-			hbp_wc =
-			(dsi_params->horizontal_backporch * dsiTmpBufBpp - 10);
-		}
-		hbp_wc = ALIGN_TO((hbp_wc), 4);
-
 		def_data_rate = data_rate;
-		def_dsi_hbp = hbp_wc; /* origin HBP value */
+		if (dsi_params->mode != CMD_MODE) {
+			if ((dsi_params->data_format).format ==
+					LCM_DSI_FORMAT_RGB565)
+				dsiTmpBufBpp = 2;
+			else
+				dsiTmpBufBpp = 3;
+
+			if (dsi_params->mode == SYNC_EVENT_VDO_MODE ||
+				dsi_params->mode == BURST_VDO_MODE ||
+				dsi_params->switch_mode == SYNC_EVENT_VDO_MODE ||
+				dsi_params->switch_mode == BURST_VDO_MODE) {
+
+				hbp_wc = ((dsi_params->horizontal_backporch +
+					dsi_params->horizontal_sync_active) *
+					dsiTmpBufBpp - 10);
+			} else {
+				hbp_wc =
+				(dsi_params->horizontal_backporch * dsiTmpBufBpp - 10);
+			}
+			hbp_wc = ALIGN_TO((hbp_wc), 4);
+
+			def_dsi_hbp = hbp_wc; /* origin HBP value */
+		}
 	}
 
 	if (_is_power_on_status(DISP_MODULE_DSI0)) {
 		cmdqRecCreate(CMDQ_SCENARIO_PRIMARY_DISP, &handle);
 		cmdqRecReset(handle);
 
+		if (dsi_params->mode != CMD_MODE) {
 		/* 2.wait mutex0_stream_eof: only used for video mode */
-		cmdqRecWaitNoClear(handle, CMDQ_EVENT_MUTEX0_STREAM_EOF);
+			cmdqRecWaitNoClear(handle,
+					CMDQ_EVENT_MUTEX0_STREAM_EOF);
 
-		DSI_MIPI_clk_change(DISP_MODULE_DSI0, handle, def_data_rate);
-		ddp_dsi_porch_setting(DISP_MODULE_DSI0,
-			 handle, DSI_HBP, def_dsi_hbp);
+			if (bdg_is_bdg_connected() == 1) {
+				ddp_dsi_porch_setting(DISP_MODULE_DSI0,
+					handle, DSI_HBP, 4);
+			} else {
+				ddp_dsi_porch_setting(DISP_MODULE_DSI0,
+					handle, DSI_HBP, def_dsi_hbp);
+			}
+		} else
+			cmdqRecWaitNoClear(handle, CMDQ_SYNC_TOKEN_STREAM_EOF);
 		cmdqRecFlushAsync(handle);
 		cmdqRecDestroy(handle);
 	}
@@ -2133,6 +2181,8 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 	unsigned int hs_trail;
 	unsigned int hs_trail_m, hs_trail_n;
 	unsigned char timcon_temp;
+	/* Yuwei.Zhang.MULTIMEDIA.DISPLAY.LCD. MTK's patch(ALPS06641072) for fixing dyn clock */
+	unsigned int temp_data_rate = 0;
 	DISPFUNC();
 
 #ifdef CONFIG_FPGA_EARLY_PORTING
@@ -2159,16 +2209,16 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 	} else if (dsi_params->PLL_CLOCK) {
 		ui = 1000 / (dsi_params->PLL_CLOCK * 2) + 0x01;
 		cycle_time = 8000 / (dsi_params->PLL_CLOCK * 2) + 0x01;
+	} else {
+		DISPINFO("[dsi_dsi.c] PLL clock should not be 0!\n");
+		ASSERT(0);
 	}
+
 	if (bdg_is_bdg_connected() == 1) {
 		ui = ui - 0x01;
 		cycle_time = cycle_time - 0x01;
 	}
 
-	else {
-		DISPINFO("[dsi_dsi.c] PLL clock should not be 0!\n");
-		ASSERT(0);
-	}
 	DISPINFO("Cycle Time=%d, interval=%d, lane#=%d\n",
 		__func__, cycle_time, ui, lane_no);
 
@@ -2232,6 +2282,7 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 		timcon2.CLK_TRAIL = NS_TO_CYCLE(100, cycle_time) + 1;
 		if (timcon2.CLK_TRAIL < 2)
 			timcon2.CLK_TRAIL = 2;
+		timcon2.CONT_DET = 0;
 
 		/* clk_exit > 100ns (spec) */
 		/* clk_exit = 200ns */
@@ -2244,10 +2295,15 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 		timcon3.CLK_HS_POST = NS_TO_CYCLE((96 + 52 * ui), cycle_time) +
 					NS_TO_CYCLE_MOD((96 + 52 * ui), cycle_time);
 	} else {
+		/* Yuwei.Zhang.MULTIMEDIA.DISPLAY.LCD. MTK's patch(ALPS06641072) for fixing dyn clock */
+		if (dsi_params->data_rate != 0)
+			temp_data_rate = dsi_params->data_rate;
+		else
+			temp_data_rate = dsi_params->PLL_CLOCK * 2;
 		hs_trail_m = 1;
 		hs_trail_n = (dsi_params->HS_TRAIL == 0) ?
 			(NS_TO_CYCLE(((hs_trail_m * 0x4 * ui) + 0x50)
-			* dsi_params->PLL_CLOCK * 2, 0x1F40) + 0x1) :
+			* temp_data_rate, 0x1F40) + 0x1) :
 			dsi_params->HS_TRAIL;
 		/* +3 is recommended from designer becauase of HW latency */
 		timcon0.HS_TRAIL = (hs_trail_m > hs_trail_n) ? hs_trail_m : hs_trail_n;
@@ -2267,7 +2323,7 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 			timcon0.HS_ZERO -= timcon0.HS_PRPR;
 
 		timcon0.LPX = (dsi_params->LPX == 0) ?
-			(NS_TO_CYCLE(dsi_params->PLL_CLOCK * 2 * 0x4B, 0x1F40)	+ 0x1) :
+			(NS_TO_CYCLE(temp_data_rate * 0x4b, 0x1F40) + 0x1) :
 			dsi_params->LPX;
 		if (timcon0.LPX < 1)
 			timcon0.LPX = 1;
@@ -2288,7 +2344,7 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 			(0x2 * timcon0.LPX) : dsi_params->DA_HS_EXIT;
 
 		timcon2.CLK_TRAIL = ((dsi_params->CLK_TRAIL == 0) ?
-			NS_TO_CYCLE(0x64 * dsi_params->PLL_CLOCK * 2,
+			NS_TO_CYCLE(0x64 * temp_data_rate,
 			0x1F40) : dsi_params->CLK_TRAIL) + 0x01;
 		/* CLK_TRAIL can't be 1. */
 		if (timcon2.CLK_TRAIL < 2)
@@ -2300,7 +2356,7 @@ void DSI_PHY_TIMCONFIG(enum DISP_MODULE_ENUM module,
 			dsi_params->CLK_ZERO;
 
 		timcon3.CLK_HS_PRPR = (dsi_params->CLK_HS_PRPR == 0) ?
-			NS_TO_CYCLE(0x50 * dsi_params->PLL_CLOCK * 2,
+			NS_TO_CYCLE(0x50 * temp_data_rate,
 			0x1F40) : dsi_params->CLK_HS_PRPR;
 
 		if (timcon3.CLK_HS_PRPR < 1)
@@ -3872,7 +3928,7 @@ static void DSI_send_cmd_cmd(struct cmdqRecStruct *cmdq,
 	struct DSI_T2_INS t2;
 	struct DSI_CMDQ *cmdq_reg;
 
-	DDPMSG("%s +\n", __func__);
+//	DDPMSG("%s +\n", __func__);
 
 	memset(&t0, 0, sizeof(struct DSI_T0_INS));
 	memset(&t2, 0, sizeof(struct DSI_T2_INS));
@@ -3954,7 +4010,7 @@ static void DSI_send_cmd_cmd(struct cmdqRecStruct *cmdq,
 		_dsi_wait_not_busy_(module, cmdq);
 	}
 
-	DDPMSG("%s -\n", __func__);
+//	DDPMSG("%s -\n", __func__);
 }
 
 static void DSI_set_cmdq_serially(enum DISP_MODULE_ENUM module,
@@ -4370,7 +4426,7 @@ void DSI_set_cmdq(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 int DSI_Send_ROI(enum DISP_MODULE_ENUM module, void *handle, unsigned int x,
 	unsigned int y, unsigned int width, unsigned int height)
 {
-	if (!primary_display_is_video_mode())
+	if (!primary_display_is_video_mode() && (pgc != NULL))
 		disp_lcm_update(pgc->plcm, x, y, width, height, 0);
 	else
 		DDPDBG("LCM is video mode, no need DSI send ROI!\n");
@@ -4511,7 +4567,7 @@ static void DSI_config_bdg_reg(struct cmdqRecStruct *cmdq,
 			unsigned char force_update)
 {
 	UINT32 i = 0;
-	int dsi_i = 0;
+	unsigned int dsi_i = 0;
 	unsigned long goto_addr, mask_para, set_para;
 	struct DSI_T0_INS t0;
 	struct DSI_T2_INS t2;
@@ -4860,6 +4916,34 @@ static void lcm_set_reset_pin(UINT32 value)
 	}
 }
 
+long lcm_bias_vsp(UINT32 value)
+{
+	pr_debug("[lcm]set vsp value is %d\n",value);
+	if (value)
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENP1);
+	else
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENP0);
+	return 0;
+}
+
+void lcm_bias_vsn(UINT32 value)
+{
+	 pr_debug("[lcm]set vsn value is %d\n",value);
+
+	if (value)
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENN1);
+	else
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_BIAS_ENN0);
+}
+
+static void lcm_vddio18_enable(UINT32 value)
+{
+	if (value)
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_VDDIO18_EN1);
+	else
+		disp_dts_gpio_select_state(DTS_GPIO_STATE_LCD_VDDIO18_EN0);
+}
+
 static void lcm1_set_reset_pin(UINT32 value)
 {
 	if (value)
@@ -4881,7 +4965,7 @@ static void lcm_udelay(UINT32 us)
 static void lcm_mdelay(UINT32 ms)
 {
 	if (ms < 10)
-		udelay(ms * 1000);
+		udelay(ms * 1000);	
 	else if (ms <= 20)
 		usleep_range(ms*1000, (ms+1)*1000);
 	else
@@ -5071,6 +5155,15 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 	}
 
 	utils->set_reset_pin = lcm_set_reset_pin;
+#ifndef OPLUS_BUG_STABILITY
+	utils->set_gpio_lcd_enp_bias = lcm_bias_vsp;
+	utils->set_gpio_lcd_enn_bias = lcm_bias_vsn;
+	utils->set_gpio_lcm_vddio_ctl = lcm_vddio18_enable;
+#else
+	utils->set_gpio_lcd_enp_bias = lcm_bias_vsp;
+	utils->set_gpio_lcd_enn_bias = lcm_bias_vsn;
+	utils->set_gpio_lcm_vddio_ctl = lcm_vddio18_enable;
+#endif
 	utils->udelay = lcm_udelay;
 	utils->mdelay = lcm_mdelay;
 	utils->set_te_pin = NULL;
@@ -5179,7 +5272,9 @@ int ddp_dsi_set_lcm_utils(enum DISP_MODULE_ENUM module,
 	utils->set_gpio_pull_enable =
 		(int (*)(unsigned int, unsigned char))mt_set_gpio_pull_enable;
 #else
+#ifndef OPLUS_BUG_STABILITY
 	utils->set_gpio_lcd_enp_bias = lcd_enp_bias_setting;
+#endif //OPLUS_BUG_STABILITY
 #endif
 #endif
 
@@ -6598,10 +6693,9 @@ int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module,
 		unsigned char rxsel1[] = {0x31, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00}; //ID 0x70
 
 		DSI_send_cmd_cmd(cmdq_trigger_handle, DISP_MODULE_DSI0, 1, 0x79, 0x84, 7,
-				rxbypass1, 1);
-
+				rxbypass1, 1); //0x00021084 = 0x00000002
 		DSI_send_cmd_cmd(cmdq_trigger_handle, DISP_MODULE_DSI0, 1, 0x79, 0x70, 7,
-				rxsel0, 1);
+				rxsel0, 1); // //0x00023170 = 0x00000000
 #endif
 		/* enable dsi interrupt: RD_RDY/CMD_DONE (need do this here?) */
 		DSI_OUTREGBIT(cmdq_trigger_handle, struct DSI_INT_ENABLE_REG,
@@ -6655,7 +6749,6 @@ int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module,
 				&DSI_REG[dsi_i]->DSI_START, 0);
 			DSI_OUTREG32(cmdq_trigger_handle,
 				&DSI_REG[dsi_i]->DSI_START, 1);
-
 
 			/* 1. wait DSI RD_RDY(must clear,
 			 * in case of cpu RD_RDY interrupt handler)
@@ -6952,7 +7045,6 @@ int ddp_dsi_build_cmdq(enum DISP_MODULE_ENUM module,
 
 		DSI_send_cmd_cmd(cmdq_trigger_handle, DISP_MODULE_DSI0, 1, 0x79, 0x14, 7,
 				setvdo, 1);
-
 		DSI_send_cmd_cmd(cmdq_trigger_handle, DISP_MODULE_DSI0, 1, 0x79, 0x00, 7,
 				stopdsi, 1);
 		DSI_send_cmd_cmd(cmdq_trigger_handle, DISP_MODULE_DSI0, 1, 0x79, 0x00, 7,
@@ -8177,5 +8269,6 @@ void DSI_dynfps_send_cmd(
 
 /*-------------------------------DynFPS end------------------------------*/
 #endif
+
 
 

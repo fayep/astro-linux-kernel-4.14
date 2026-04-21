@@ -3679,6 +3679,10 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	long err;
 	char *after_dashes;
 
+	//FIXME
+        flags |= MODULE_INIT_IGNORE_MODVERSIONS;
+        flags |= MODULE_INIT_IGNORE_VERMAGIC;
+
 	err = module_sig_check(info, flags);
 	if (err)
 		goto free_copy;
@@ -4462,6 +4466,8 @@ int save_modules(char *mbuf, int mbufsize)
 		text_addr = (unsigned long)mod->core_layout.base;
 		init_addr = (unsigned long)mod->init_layout.base;
 		search_nm = 2;
+		if (!mod->sect_attrs)
+			continue;
 		for (i = 0; i < mod->sect_attrs->nsections; i++) {
 			if (!strcmp(mod->sect_attrs->attrs[i].name, ".text")) {
 				text_addr = mod->sect_attrs->attrs[i].address;

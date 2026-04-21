@@ -192,13 +192,9 @@ struct tee_cmd {
 	TEEC_Result err;
 	uint32_t origin;
 	uint32_t cmd;
-
 	struct tee_shm *uuid;
 	struct tee_shm *ta;
 	struct tee_data param;
-
-	uint32_t connection_method;
-	uint32_t connection_data;
 };
 
 void *tee_map_cached_shm(unsigned long pa, size_t len);

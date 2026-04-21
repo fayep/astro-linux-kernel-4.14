@@ -80,7 +80,11 @@
 
 #define DIFF_SOC_SETTING 50	/* 0.01% */
 #define DIFF_BAT_TEMP_SETTING 1
+#ifdef CONFIG_OPLUS_CHARGER_MTK6873
+#define DIFF_BAT_TEMP_SETTING_C 7
+#else
 #define DIFF_BAT_TEMP_SETTING_C 10
+#endif
 #define DISCHARGE_TRACKING_TIME 10
 #define CHARGE_TRACKING_TIME 60
 #define DIFFERENCE_FULLOCV_VTH	1000	/* 0.1mV */
@@ -153,9 +157,9 @@
 #define EXT_HWOCV_SWOCV_LT_TEMP		5
 
 /* fgc & fgv threshold */
-#define DIFFERENCE_FGC_FGV_TH1 3000
-#define DIFFERENCE_FGC_FGV_TH2 5000
-#define DIFFERENCE_FGC_FGV_TH3 3000
+#define DIFFERENCE_FGC_FGV_TH1 300
+#define DIFFERENCE_FGC_FGV_TH2 500
+#define DIFFERENCE_FGC_FGV_TH3 300
 #define DIFFERENCE_FGC_FGV_TH_SOC1 7000
 #define DIFFERENCE_FGC_FGV_TH_SOC2 3000
 #define NAFG_TIME_SETTING 10
@@ -165,15 +169,16 @@
 #define NAFG_RESISTANCE 1500
 
 #define PMIC_SHUTDOWN_SW_EN 1
-#define FORCE_VC_MODE 1	/* 0: mix, 1:Coulomb, 2:voltage */
+#define FORCE_VC_MODE 0	/* 0: mix, 1:Coulomb, 2:voltage */
 
 #define LOADING_1_EN 0
 #define LOADING_2_EN 2
 #define DIFF_IAVG_TH 3000
 
 /* ZCV INTR */
-#define ZCV_SUSPEND_TIME 3
+#define ZCV_SUSPEND_TIME 7
 #define SLEEP_CURRENT_AVG 200 /*0.1mA*/
+#define ZCV_COM_VOL_LIMIT 50 /* 50mv */
 #define ZCV_CAR_GAP_PERCENTAGE 1
 
 /* Additional battery table */
@@ -241,6 +246,20 @@
 
 #define UI_FULL_LIMIT_TIME 99999
 
+#define UI_FULL_LIMIT_FC_SOC0 9900
+#define UI_FULL_LIMIT_FC_ITH0 3000
+
+#define UI_FULL_LIMIT_FC_SOC1 9900
+#define UI_FULL_LIMIT_FC_ITH1 3100
+
+#define UI_FULL_LIMIT_FC_SOC2 9900
+#define UI_FULL_LIMIT_FC_ITH2 3200
+
+#define UI_FULL_LIMIT_FC_SOC3 9900
+#define UI_FULL_LIMIT_FC_ITH3 3300
+
+#define UI_FULL_LIMIT_FC_SOC4 9900
+#define UI_FULL_LIMIT_FC_ITH4 3400
 
 /* using voltage to limit uisoc in 1% case */
 /* UI_LOW_LIMIT_VTH0=36000 means 3.6v */

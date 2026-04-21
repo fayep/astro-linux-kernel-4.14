@@ -26,6 +26,10 @@
 #include <mtk_gauge_time_service.h>
 #include <mtk_gauge_class.h>
 
+#ifndef OPLUS_FEATURE_CHG_BASIC
+#define OPLUS_FEATURE_CHG_BASIC
+#endif
+
 
 /* ============================================================ */
 /* Define Macro Value */
@@ -41,6 +45,7 @@
 #define UNIT_TRANS_60 60
 
 #define MAX_TABLE 10
+#define MAX_CHARGE_RDC 5
 
 /* ============================================================ */
 /* power misc related */
@@ -48,10 +53,18 @@
 #define BAT_VOLTAGE_LOW_BOUND 3400
 #define BAT_VOLTAGE_HIGH_BOUND 3450
 #define LOW_TMP_BAT_VOLTAGE_LOW_BOUND 3350
+#ifndef OPLUS_FEATURE_CHG_BASIC
 #define SHUTDOWN_TIME 40
+#else
+#define SHUTDOWN_TIME 60
+#endif
 #define AVGVBAT_ARRAY_SIZE 30
 #define INIT_VOLTAGE 3450
+#ifdef OPLUS_FEATURE_CHG_BASIC
+#define BATTERY_SHUTDOWN_TEMPERATURE 90
+#else
 #define BATTERY_SHUTDOWN_TEMPERATURE 60
+#endif /*OPLUS_FEATURE_CHG_BASIC*/
 
 /* ============================================================ */
 /* typedef and Struct*/
@@ -210,6 +223,7 @@ enum Fg_daemon_cmds {
 	FG_DAEMON_CMD_SEND_DATA,
 	FG_DAEMON_CMD_COMMUNICATION_INT,
 	FG_DAEMON_CMD_SET_BATTERY_CAPACITY,
+	FG_DAEMON_CMD_GET_BH_DATA,
 
 	FG_DAEMON_CMD_FROM_USER_NUMBER
 };
@@ -230,6 +244,8 @@ enum Fg_kernel_cmds {
 	FG_KERNEL_CMD_REQ_CHANGE_AGING_DATA,
 	FG_KERNEL_CMD_AG_LOG_TEST,
 	FG_KERNEL_CMD_CHG_DECIMAL_RATE,
+	FG_KERNEL_CMD_FORCE_BAT_TEMP,
+	FG_KERNEL_CMD_SEND_BH_DATA,
 
 	FG_KERNEL_CMD_FROM_USER_NUMBER
 
@@ -316,6 +332,8 @@ enum daemon_cmd_int_data {
 	FG_GET_SOC_DECIMAL_RATE = 7,
 	FG_GET_DIFF_SOC_SET = 8,
 	FG_GET_IS_FORCE_FULL = 9,
+	FG_GET_ZCV_INTR_CURR = 10,
+	FG_GET_CHARGE_POWER_SEL = 11,
 	FG_GET_MAX,
 	FG_SET_ANCHOR = 999,
 	FG_SET_SOC = FG_SET_ANCHOR + 1,
@@ -480,6 +498,7 @@ struct fuel_gauge_custom_data {
 	/* ZCV update */
 	int zcv_suspend_time;
 	int sleep_current_avg;
+	int zcv_com_vol_limit;
 
 	int dc_ratio_sel;
 	int dc_r_cnt;
@@ -499,6 +518,17 @@ struct fuel_gauge_custom_data {
 	int ui_full_limit_soc4;
 	int ui_full_limit_ith4;
 	int ui_full_limit_time;
+
+	int ui_full_limit_fc_soc0;
+	int ui_full_limit_fc_ith0;
+	int ui_full_limit_fc_soc1;
+	int ui_full_limit_fc_ith1;
+	int ui_full_limit_fc_soc2;
+	int ui_full_limit_fc_ith2;
+	int ui_full_limit_fc_soc3;
+	int ui_full_limit_fc_ith3;
+	int ui_full_limit_fc_soc4;
+	int ui_full_limit_fc_ith4;
 
 	/* using voltage to limit uisoc in 1% case */
 	int ui_low_limit_en;
@@ -550,6 +580,22 @@ struct fuel_gauge_custom_data {
 	int power_on_car_nochr;
 	int shutdown_car_ratio;
 
+	/* battery health */
+	int aging_diff_max_threshold;
+	int aging_diff_max_level;
+	int aging_factor_t_min;
+	int cycle_diff;
+	int aging_count_min;
+	int default_score;
+	int default_score_quantity;
+	int fast_cycle_set;
+	int level_max_change_bat;
+	int diff_max_change_bat;
+	int aging_tracking_start;
+	int max_aging_data;
+	int max_fast_data;
+	int fast_data_threshold_score;
+
 	/* log_level */
 	int daemon_log_level;
 	int record_log;
@@ -561,12 +607,28 @@ struct FUELGAUGE_TEMPERATURE {
 	signed int TemperatureR;
 };
 
+enum CHARGE_SEL {
+	CHARGE_NORMAL,
+	CHARGE_R1,
+	CHARGE_R2,
+	CHARGE_R3,
+	CHARGE_R4,
+};
+
+struct FUELGAUGE_CHARGER_STRUCT {
+	int rdc[MAX_CHARGE_RDC];
+};
+
+struct FUELGAUGE_CHARGE_PSEUDO100_S {
+	int pseudo[MAX_CHARGE_RDC];
+};
+
 struct FUELGAUGE_PROFILE_STRUCT {
 	unsigned int mah;
 	unsigned short voltage;
 	unsigned short resistance; /* Ohm*/
-	unsigned short resistance2; /* Ohm*/
-	unsigned short percentage;
+	signed int percentage;
+	struct FUELGAUGE_CHARGER_STRUCT charge_r;
 };
 
 struct fuel_gauge_table {
@@ -581,6 +643,7 @@ struct fuel_gauge_table {
 	int shutdown_hl_zcv;
 
 	int size;
+	struct FUELGAUGE_CHARGE_PSEUDO100_S r_pseudo100;
 	struct FUELGAUGE_PROFILE_STRUCT fg_profile[100];
 };
 
@@ -688,6 +751,30 @@ struct simulator_log {
 
 };
 
+#define ZCV_LOG_LEN 10
+
+struct zcv_log {
+	struct timespec time;
+	int car;
+	int dtime;
+	int dcar;
+	int avgcurrent;
+};
+
+struct zcv_filter {
+	int fidx;
+	int lidx;
+	int size;
+	int zcvtime;
+	int zcvcurrent;
+	struct zcv_log log[ZCV_LOG_LEN];
+};
+
+
+struct ag_center_data_st {
+	int data[43];
+	struct timespec times[3];
+};
 struct mtk_battery {
 
 	int fix_coverity;
@@ -712,6 +799,12 @@ struct mtk_battery {
 /*custom related*/
 	int battery_id;
 
+	struct zcv_filter zcvf;
+
+/*fcc*/
+	int prev_batt_fcc;
+	int prev_batt_remaining_capacity;
+
 /*simulator log*/
 	struct simulator_log log;
 
@@ -728,6 +821,9 @@ struct mtk_battery {
 	int log_level;
 	int d_log_level;
 
+/* battery health */
+	struct ag_center_data_st bh_data;
+
 /* for test */
 	struct BAT_EC_Struct Bat_EC_ctrl;
 	int BAT_EC_cmd;
@@ -739,6 +835,9 @@ struct mtk_battery {
 	int d_saved_car;
 	int tbat_precise;
 
+#ifdef OPLUS_FEATURE_CHG_BASIC
+        int soh;
+#endif
 /*battery flag*/
 	bool init_flag;
 	bool is_probe_done;
@@ -750,6 +849,7 @@ struct mtk_battery {
 
 /*battery full*/
 	bool is_force_full;
+	int charge_power_sel;
 
 /*battery plug out*/
 	bool disable_plug_int;
@@ -775,6 +875,10 @@ struct mtk_battery {
 	unsigned int proc_subcmd;
 	unsigned int proc_subcmd_para1;
 	char proc_log[4096];
+#ifdef OPLUS_FEATURE_CHG_BASIC
+/*Yichun.Chen  PSW.BSP.CHG  2020-03-10  for aging issue*/
+	char ag_log[2000];
+#endif
 
 /*battery interrupt*/
 	int fg_bat_int1_gap;
@@ -811,6 +915,9 @@ struct mtk_battery {
 
 	bool is_reset_aging_factor;
 	int aging_factor;
+
+	int bat_health;
+	int show_ag;
 	int soc_decimal_rate;
 
 	struct timespec uisoc_oldtime;
@@ -853,6 +960,14 @@ struct mtk_battery {
 	int last_nafg_cnt;
 	struct timespec last_nafg_update_time;
 	bool is_nafg_broken;
+#ifdef OPLUS_FEATURE_CHG_BASIC
+	int nafg_c_dltv_thr;
+#endif
+
+#ifdef OPLUS_FEATURE_CHG_BASIC
+	int old_pid;
+	int force_restart_daemon;
+#endif
 
 	/* battery temperature table */
 	int no_bat_temp_compensate;
@@ -860,6 +975,7 @@ struct mtk_battery {
 	struct battery_temperature_table rbat;
 
 	struct fgd_cmd_param_t_custom fg_data;
+	bool soc_initial_done;
 };
 
 
@@ -880,6 +996,30 @@ extern struct fuel_gauge_custom_data fg_cust_data;
 extern struct fuel_gauge_table_custom_data fg_table_cust_data;
 extern struct gauge_hw_status FG_status;
 extern struct FUELGAUGE_TEMPERATURE Fg_Temperature_Table[];
+#if defined CONFIG_OPLUS_CHARGER_MTK6853 || defined CONFIG_OPLUS_CHARGER_MTK6877 || defined(CONFIG_OPLUS_CHARGER_MTK6833)
+extern struct FUELGAUGE_TEMPERATURE Fg_Temperature_01_Precision_Table[];
+#endif
+
+extern int odm_select_bat_ntc_support;
+#define ODM_SPACE_B_33W	21684
+#define ODM_SPACE_D_18W	21690
+#define BATID_VOLT_COS_MIN_18W	185
+#define BATID_VOLT_COS_MAX_18W	350
+#define BATID_VOLT_ALT_MIN_18W	550
+#define BATID_VOLT_ALT_MAX_18W	790
+#define BATID_VOLT_LIW_MIN_18W	70
+#define BATID_VOLT_LIW_MAX_18W	175
+#define BATID_VOLT_COS_MIN_33W	185
+#define BATID_VOLT_COS_MAX_33W	350
+#define BATID_VOLT_ALT_MIN_33W	550
+#define BATID_VOLT_ALT_MAX_33W	790
+#if defined(CONFIG_MACH_MT6781)
+#define RBAT_PULL_UP_R_33W  16000
+#define RBAT_PULL_UP_R_new	12000
+extern struct FUELGAUGE_TEMPERATURE Fg_Temperature_Table_18w_temp[];
+extern struct FUELGAUGE_TEMPERATURE Fg_Temperature_Table_33w_temp[];
+extern struct FUELGAUGE_TEMPERATURE Fg_Temperature_Table_new_temp[];
+#endif
 
 extern int wakeup_fg_algo_cmd(unsigned int flow_state, int cmd, int para1);
 extern int wakeup_fg_algo(unsigned int flow_state);
@@ -907,14 +1047,13 @@ extern void bmd_ctrl_cmd_from_user(void *nl_data, struct fgd_nl_msg_t *ret_msg);
 extern int interpolation(int i1, int b1, int i2, int b2, int i);
 extern struct mtk_battery *get_mtk_battery(void);
 extern void battery_update_psd(struct battery_data *bat_data);
-extern int wakeup_fg_algo(unsigned int flow_state);
-extern int wakeup_fg_algo_cmd(unsigned int flow_state, int cmd, int para1);
 extern int wakeup_fg_algo_atomic(unsigned int flow_state);
 extern unsigned int TempToBattVolt(int temp, int update);
 extern int fg_get_battery_temperature_for_zcv(void);
 extern int battery_get_charger_zcv(void);
 extern bool is_fg_disabled(void);
 extern int battery_notifier(int event);
+extern bool set_charge_power_sel(enum CHARGE_SEL select);
 
 /* pmic */
 extern int pmic_get_battery_voltage(void);
@@ -971,6 +1110,9 @@ extern void fg_update_sw_low_battery_check(unsigned int thd);
 extern void fg_sw_bat_cycle_accu(void);
 extern void fg_ocv_query_soc(int ocv);
 extern void fg_int_event(struct gauge_device *gauge_dev, enum gauge_event evt);
+extern int mtk_get_bat_health(void);
+extern int mtk_get_bat_show_ag(void);
+
 
 /* GM3 simulator */
 extern void gm3_log_init(void);
@@ -987,5 +1129,10 @@ extern int gauge_enable_interrupt(int intr_number, int en);
 int en_intr_VBATON_UNDET(int en);
 int reg_VBATON_UNDET(void (*callback)(void));
 
+/* zcvf */
+int zcv_filter_add(struct zcv_filter *zf);
+void zcv_filter_dump(struct zcv_filter *zf);
+bool zcv_check(struct zcv_filter *zf);
+void zcv_filter_init(struct zcv_filter *zf);
 
 #endif /* __MTK_BATTERY_INTF_H__ */

@@ -314,7 +314,7 @@ int do_esd_check_read(void)
 
 	/* only cmd mode read & with disable mmsys clk will kick */
 	if ((disp_helper_get_option(DISP_OPT_IDLEMGR_ENTER_ULPS) &&
-	    !primary_display_is_video_mode()) || bdg_is_bdg_connected() == 1)
+	    !primary_display_is_video_mode()))
 		primary_display_idlemgr_kick((char *)__func__, 1);
 
 	/* 0.create esd check cmdq */
@@ -534,7 +534,6 @@ int do_lcm_vdo_lp_write(struct ddp_lcm_write_cmd_table *write_table,
 
 		/* 6.flush instruction */
 		ret = cmdqRecFlush(handle);
-
 	} else {
 		DISPINFO("Not support cmd mode\n");
 	}
@@ -648,7 +647,6 @@ static int primary_display_check_recovery_worker_kthread(void *data)
 	int esd_try_cnt = 5; /* 20; */
 	int recovery_done = 0;
 
-	DISPFUNC();
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (1) {
@@ -711,6 +709,9 @@ static int primary_display_check_recovery_worker_kthread(void *data)
 	}
 	return 0;
 }
+#ifdef OPLUS_BUG_STABILITY
+extern bool __attribute((weak)) oplus_flag_lcd_off;
+#endif
 
 /* ESD RECOVERY */
 int primary_display_esd_recovery(void)
@@ -781,12 +782,12 @@ int primary_display_esd_recovery(void)
 	DISPDBG("[ESD]dsi power reset[begine]\n");
 	dpmgr_path_dsi_power_off(primary_get_dpmgr_handle(), NULL);
 	if (bdg_is_bdg_connected() == 1) {
-		struct disp_ddp_path_config *data_config;
+		struct disp_ddp_path_config *data_config = NULL;
 
 		bdg_common_deinit(DISP_BDG_DSI0, NULL);
 
-
-		data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
+		if (pgc != NULL)
+			data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
 		bdg_common_init(DISP_BDG_DSI0, data_config, NULL);
 		mipi_dsi_rx_mac_init(DISP_BDG_DSI0, data_config, NULL);
 	}
@@ -798,17 +799,21 @@ int primary_display_esd_recovery(void)
 	dpmgr_path_reset(primary_get_dpmgr_handle(), CMDQ_DISABLE);
 	DISPCHECK("[ESD]dsi power reset[end]\n");
 	if (bdg_is_bdg_connected() == 1) {
-		struct disp_ddp_path_config *data_config;
+		struct disp_ddp_path_config *data_config = NULL;
 
 //		extern ddp_dsi_config(enum DISP_MODULE_ENUM module,
 //		struct disp_ddp_path_config *config, void *cmdq);
 
-		data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
-		data_config->dst_dirty = 1;
-		dpmgr_path_config(primary_get_dpmgr_handle(), data_config, NULL);
-//		ddp_dsi_config(DISP_MODULE_DSI0, data_config, NULL);
+		if (pgc != NULL)
+			data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
 
-		data_config->dst_dirty = 0;
+		if (data_config != NULL) {
+			data_config->dst_dirty = 1;
+			dpmgr_path_config(primary_get_dpmgr_handle(), data_config, NULL);
+//			ddp_dsi_config(DISP_MODULE_DSI0, data_config, NULL);
+
+			data_config->dst_dirty = 0;
+		}
 	}
 	DISPDBG("[ESD]lcm recover[begin]\n");
 	disp_lcm_esd_recover(primary_get_lcm());
@@ -874,6 +879,9 @@ int primary_display_esd_recovery(void)
 
 done:
 	primary_display_manual_unlock();
+#ifdef OPLUS_BUG_STABILITY
+	oplus_flag_lcd_off = false;
+#endif
 	DISPCHECK("[ESD]ESD recovery end\n");
 	mmprofile_log_ex(mmp_r, MMPROFILE_FLAG_END, 0, 0);
 	dprec_logger_done(DPREC_LOGGER_ESD_RECOVERY, 0, 0);
@@ -938,6 +946,7 @@ void primary_display_check_recovery_init(void)
 
 void primary_display_esd_check_enable(int enable)
 {
+	DISPERR("[ESD]%s\n", __func__);
 	if (_need_do_esd_check()) {
 		if (enable) {
 			esd_check_enable = 1;

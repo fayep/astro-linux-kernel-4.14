@@ -263,8 +263,8 @@ MODULE_LICENSE("GPL");
 #define GPIO_OUT_ZERO           0
 
 /* physical size in um */
-#define LCM_PHYSICAL_WIDTH		(143100)
-#define LCM_PHYSICAL_HEIGHT		(238500)
+#define LCM_PHYSICAL_WIDTH      (143100)
+#define LCM_PHYSICAL_HEIGHT     (238500)
 #define LCM_DENSITY             (213)
 
 #define REGFLAG_DELAY           0xFFFC
@@ -704,10 +704,10 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	 * params->dsi.lcm_esd_check_table[0].cmd = 0x0a;
 	 * params->dsi.lcm_esd_check_table[0].count = 1;
 	 * params->dsi.lcm_esd_check_table[0].para_list[0] = 0x9d;
-	 * for ARR 2.0
-	 * params->max_refresh_rate = 60;
-	 * params->min_refresh_rate = 45;
 	 */
+	/* for ARR 2.0 */
+	/* params->max_refresh_rate = 60; */
+	/* params->min_refresh_rate = 45; */
 }
 
 static void lcm_init(void)

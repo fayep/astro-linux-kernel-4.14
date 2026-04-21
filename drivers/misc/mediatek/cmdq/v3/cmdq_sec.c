@@ -513,6 +513,10 @@ s32 cmdq_sec_fill_iwc_command_msg_unlocked(
 	iwc->command.extension = task->secData.extension;
 	iwc->command.readback_pa = task->reg_values_pa;
 
+
+	iwc->command.sec_id = task->secData.sec_id;
+	CMDQ_LOG("%s, sec_id:%d\n", __func__, iwc->command.sec_id);
+
 	last_buf = list_last_entry(&task->pkt->buf, typeof(*last_buf),
 		list_entry);
 	list_for_each_entry(buf, &task->pkt->buf, list_entry) {
@@ -1860,6 +1864,13 @@ static s32 cmdq_sec_insert_handle_from_thread_array_by_cookie(
 		return -EFAULT;
 	}
 
+	if (thread->idx < CMDQ_MIN_SECURE_THREAD_ID) {
+		CMDQ_ERR(
+			"invalid param pTask:0x%p pThread:0x%p idx:%u cookie:%d needReset:%d\n",
+			task, thread, thread->idx, cookie, reset_thread);
+		return -EINVAL;
+	}
+
 	if (reset_thread == true) {
 		s32 offset;
 		void *va_base;
@@ -1899,15 +1910,13 @@ static s32 cmdq_sec_insert_handle_from_thread_array_by_cookie(
 		err = -EMSGSIZE;
 	}
 
-	thread->task_list[cookie % cmdq_max_task_in_secure_thread[
-		thread->idx - CMDQ_MIN_SECURE_THREAD_ID]] = task;
+	thread->task_list[cookie % max_task] = task;
 	task->handle->secData.waitCookie = cookie;
 	task->handle->secData.resetExecCnt = reset_thread;
 
 	CMDQ_MSG("%s leave task:0x%p handle:0x%p insert with idx:%d\n",
 		__func__, task, task->handle,
-		cookie % cmdq_max_task_in_secure_thread[
-		thread->idx - CMDQ_MIN_SECURE_THREAD_ID]);
+		cookie % max_task);
 
 	return 0;
 }
@@ -1983,7 +1992,7 @@ static void cmdq_sec_exec_task_async_impl(struct work_struct *work_item)
 
 			CMDQ_ERR(
 				"gce: err:%d task:%p pkt:%p thread:%u task_cnt:%u wait_cookie:%u next_cookie:%u",
-				(unsigned long) err, task, task->handle->pkt,
+				err, task, task->handle->pkt,
 				task->thread->idx, task->thread->task_cnt,
 				task->thread->wait_cookie, task->thread->next_cookie);
 			spin_unlock_irqrestore(&task->thread->chan->lock, flags);

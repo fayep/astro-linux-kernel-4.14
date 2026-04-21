@@ -136,6 +136,7 @@ extern cmdqBackupSlotHandle dispsys_slot;
 #define DISPSYS_BDG_RDMA0_REGS_BASE		0x00024000UL
 #define DISPSYS_BDG_MUTEX_REGS_BASE		0x00025000UL
 #endif
+
 #ifdef INREG32
 #undef INREG32
 #define INREG32(x)	(__raw_readl((unsigned long *)(x)))

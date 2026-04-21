@@ -151,7 +151,7 @@ static void lt_work_fn(struct work_struct *ps_work)
 	lt_work = container_of(dwork, struct LT_WORK_DATA, s_work);
 	lt_user = lt_work->link2user;
 	if (lt_user) {
-		lt_user->fn(lt_update_loading(lt_user), lt_update_mask_loading(lt_user));
+		lt_user->fn(lt_update_mask_loading(lt_user), lt_update_loading(lt_user));
 
 		ktime_now = ktime_get();
 		do {

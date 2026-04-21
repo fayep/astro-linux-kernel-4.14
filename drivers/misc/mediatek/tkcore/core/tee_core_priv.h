@@ -55,10 +55,6 @@ int tee_core_alloc_uuid(void *ptr);
 void tee_core_free_uuid(int id);
 void *tee_core_uuid2ptr(int id);
 
-#ifdef CONFIG_TRUSTKERNEL_TEE_FP_SUPPORT
-void tee_clkmgr_exit(void);
-#endif
-
 #ifdef CONFIG_COMPAT
 
 int convert_compat_tee_cmd(struct tee_cmd_io __user *u_cmd);

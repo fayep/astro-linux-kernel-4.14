@@ -72,10 +72,8 @@
 #include "ddp_reg_mmsys.h"
 #include "ddp_reg.h"
 #include "ddp_reg_dsi.h"
-#ifdef CONFIG_MTK_MT6382_BDG
 #include "ddp_disp_bdg.h"
 #include "disp_pm_qos.h"
-#endif
 
 /* For abnormal check */
 static struct task_struct *primary_display_check_task;
@@ -94,6 +92,8 @@ static unsigned int esd_check_enable;
 unsigned int esd_checking;
 static int te_irq;
 
+/*for esd check delay enable*/
+static struct timer_list timer;
 
 #if defined(CONFIG_MTK_DUAL_DISPLAY_SUPPORT) && \
 	(CONFIG_MTK_DUAL_DISPLAY_SUPPORT == 2)
@@ -112,7 +112,7 @@ static atomic_t esd_ext_te_1_event = ATOMIC_INIT(0);
 static unsigned int extd_esd_check_mode;
 static unsigned int extd_esd_check_enable;
 #endif
-
+unsigned int esd_recovery_backlight_level = 2;
 atomic_t enable_ovl0_recovery = ATOMIC_INIT(0);
 atomic_t enable_ovl0_2l_recovery = ATOMIC_INIT(0);
 
@@ -224,6 +224,8 @@ int _esd_check_config_handle_vdo(struct cmdqRecStruct *qhandle)
 	/* 2.stop dsi vdo mode */
 	dpmgr_path_build_cmdq(phandle, qhandle, CMDQ_STOP_VDO_MODE, 0);
 
+	/* for dcs read bdg reg test */
+	/* dpmgr_path_build_cmdq(phandle, qhandle, CMDQ_BDG_REG_READ, 0); */
 	/* 3.write instruction(read from lcm) */
 	dpmgr_path_build_cmdq(phandle, qhandle, CMDQ_ESD_CHECK_READ, 0);
 
@@ -710,7 +712,7 @@ int primary_display_esd_check(void)
 	primary_display_manual_lock();
 	if (primary_get_state() == DISP_SLEPT) {
 		mmprofile_log_ex(mmp_chk, MMPROFILE_FLAG_PULSE, 1, 0);
-		DISPCHECK("[ESD]Primary DISP slept. Skip esd check\n");
+		DISPCHECK("[ESD]ESD check, Primary DISP slept. Skip esd check\n");
 		primary_display_manual_unlock();
 		goto done;
 	}
@@ -754,8 +756,15 @@ int primary_display_esd_check(void)
 	mmprofile_log_ex(mmp_rd, MMPROFILE_FLAG_PULSE,
 			 0, primary_display_is_video_mode());
 
-	/* only cmd mode read & with disable mmsys clk will kick */
-	ret = do_esd_check_read();
+#ifdef CONFIG_MTK_MT6382_BDG
+		if (get_mt6382_init() == 1)
+			ret = do_esd_check_read();
+		else
+			DISPMSG("%s, 6382 not init, skip esd check\n", __func__);
+#else
+		/* only cmd mode read & with disable mmsys clk will kick */
+		ret = do_esd_check_read();
+#endif
 
 	mmprofile_log_ex(mmp_rd, MMPROFILE_FLAG_END, 0, ret);
 
@@ -828,6 +837,9 @@ static int primary_display_check_recovery_worker_kthread(void *data)
 	DISPFUNCEND();
 	return 0;
 }
+#ifdef OPLUS_BUG_STABILITY
+extern bool __attribute((weak)) oplus_flag_lcd_off;
+#endif
 
 /* ESD RECOVERY */
 int primary_display_esd_recovery(void)
@@ -897,18 +909,18 @@ int primary_display_esd_recovery(void)
 	DISPDBG("[ESD]dsi power reset[begine]\n");
 	dpmgr_path_dsi_power_off(primary_get_dpmgr_handle(), NULL);
 #ifdef CONFIG_MTK_MT6382_BDG
-	if (get_mt6382_init() == 1) {
-		struct disp_ddp_path_config *data_config;
+		if (get_mt6382_init() == 1) {
+			struct disp_ddp_path_config *data_config;
 
-		bdg_common_deinit(DISP_BDG_DSI0, NULL);
-		//	mmdvfs_qos_force_step(0);
-		/*	559-449-314-273*/
-		disp_pm_qos_update_mmclk(559); // workaround for resume fail
+			bdg_common_deinit(DISP_BDG_DSI0, NULL);
+			//	mmdvfs_qos_force_step(0);
+			/*	559-449-314-273*/
+			disp_pm_qos_update_mmclk(559); // workaround for resume fail
 
-		data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
-		bdg_common_init(DISP_BDG_DSI0, data_config, NULL);
-		mipi_dsi_rx_mac_init(DISP_BDG_DSI0, data_config, NULL);
-	}
+			data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
+			bdg_common_init(DISP_BDG_DSI0, data_config, NULL);
+			mipi_dsi_rx_mac_init(DISP_BDG_DSI0, data_config, NULL);
+		}
 #endif
 	dpmgr_path_dsi_power_on(primary_get_dpmgr_handle(), NULL);
 	if (!primary_display_is_video_mode())
@@ -917,28 +929,28 @@ int primary_display_esd_recovery(void)
 	dpmgr_path_reset(primary_get_dpmgr_handle(), CMDQ_DISABLE);
 	DISPCHECK("[ESD]dsi power reset[end]\n");
 #ifdef CONFIG_MTK_MT6382_BDG
-	if (get_mt6382_init() == 1)  {
-		struct disp_ddp_path_config *data_config;
+		if (get_mt6382_init() == 1)  {
+			struct disp_ddp_path_config *data_config;
 
-		data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
-		data_config->dst_dirty = 1;
-		ddp_dsi_config(DISP_MODULE_DSI0, data_config, NULL);
+			data_config = dpmgr_path_get_last_config(pgc->dpmgr_handle);
+			data_config->dst_dirty = 1;
+			ddp_dsi_config(DISP_MODULE_DSI0, data_config, NULL);
 
-		data_config->dst_dirty = 0;
-	}
+			data_config->dst_dirty = 0;
+		}
 #endif
 	DISPDBG("[ESD]lcm recover[begin]\n");
 	disp_lcm_esd_recover(primary_get_lcm());
 	DISPCHECK("[ESD]lcm recover[end]\n");
 	mmprofile_log_ex(mmp_r, MMPROFILE_FLAG_PULSE, 0, 8);
 #ifdef CONFIG_MTK_MT6382_BDG
-	if (get_mt6382_init() == 1) {
-		DISPCHECK("set 6382 mode start\n");
-		bdg_tx_set_mode(DISP_BDG_DSI0, NULL, get_bdg_tx_mode());
-		bdg_tx_start(DISP_BDG_DSI0, NULL);
-	}
-	/*	559-449-314-273*/
-	disp_pm_qos_update_mmclk(449);
+		if (get_mt6382_init() == 1) {
+			DISPCHECK("set 6382 mode start\n");
+			bdg_tx_set_mode(DISP_BDG_DSI0, NULL, get_bdg_tx_mode());
+			bdg_tx_start(DISP_BDG_DSI0, NULL);
+		}
+		/*	559-449-314-273*/
+//		disp_pm_qos_update_mmclk(449);
 #endif
 	DISPDBG("[ESD]start dpmgr path[begin]\n");
 	if (disp_partial_is_support()) {
@@ -968,8 +980,13 @@ int primary_display_esd_recovery(void)
 		 * for cmd mode, just set DPREC_EVENT_CMDQ_SET_EVENT_ALLOW
 		 * when trigger loop start
 		 */
-		dpmgr_path_trigger(primary_get_dpmgr_handle(), NULL,
-				   CMDQ_DISABLE);
+#ifdef CONFIG_MTK_MT6382_BDG
+		if (primary_display_is_video_mode())
+			primary_display_vdo_restart(false);
+#else
+			dpmgr_path_trigger(primary_get_dpmgr_handle(), NULL,
+					   CMDQ_DISABLE);
+#endif
 	}
 	mmprofile_log_ex(mmp_r, MMPROFILE_FLAG_PULSE, 0, 11);
 
@@ -992,6 +1009,9 @@ int primary_display_esd_recovery(void)
 #endif
 done:
 	primary_display_manual_unlock();
+#ifdef OPLUS_BUG_STABILITY
+	oplus_flag_lcd_off = false;
+#endif
 	DISPCHECK("[ESD]ESD recovery end\n");
 	mmprofile_log_ex(mmp_r, MMPROFILE_FLAG_END, 0, 0);
 	dprec_logger_done(DPREC_LOGGER_ESD_RECOVERY, 0, 0);
@@ -1190,6 +1210,23 @@ void primary_display_requset_eint(void)
 	}
 }
 
+static void primary_display_esd_check_enable_handler(unsigned long data)
+{
+	DDPMSG("%s do start esd check\n", __func__);
+	primary_display_esd_check_enable(1);
+}
+
+void primary_display_esd_check_enable_delay(int enable)
+{
+	if (unlikely(timer_pending(&timer))) {
+		DISPMSG("%s update esd timer\n", __func__);
+		mod_timer(&timer, jiffies + 10 * HZ); //delay 10s
+	} else {
+		DISPMSG("%s add esd timer\n", __func__);
+		timer.expires = jiffies + 10 * HZ; //delay 10s
+		add_timer(&timer);
+	}
+}
 
 void primary_display_check_recovery_init(void)
 {
@@ -1206,7 +1243,10 @@ void primary_display_check_recovery_init(void)
 			init_waitqueue_head(&esd_ext_te_wq);
 			primary_display_requset_eint();
 			set_esd_check_mode(GPIO_EINT_MODE);
-			primary_display_esd_check_enable(1);
+			init_timer(&timer);
+			timer.function = primary_display_esd_check_enable_handler;
+//			primary_display_esd_check_enable(1);
+			primary_display_esd_check_enable_delay(1);
 		}
 	}
 	if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {

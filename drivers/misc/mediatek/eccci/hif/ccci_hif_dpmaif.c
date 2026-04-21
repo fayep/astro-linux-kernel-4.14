@@ -11,6 +11,7 @@
  * See http://www.gnu.org/licenses/gpl-2.0.html for more details.
  */
 
+#include <linux/atomic.h>
 #include <linux/list.h>
 #include <linux/device.h>
 #include <linux/module.h>
@@ -50,6 +51,13 @@
 #include "modem_reg_base.h"
 #include "ccci_fsm.h"
 #include "ccci_port.h"
+
+#include <linux/ip.h>
+#include <linux/tcp.h>
+#include <linux/ipv6.h>
+#include <net/ipv6.h>
+#define IPV4_VERSION (0x40)
+#define IPV6_VERSION (0x60)
 
 
 #ifdef PIT_USING_CACHE_MEM
@@ -273,7 +281,7 @@ static void dpmaif_dump_rxq_remain(struct hif_dpmaif_ctrl *hif_ctrl,
 {
 	int i, rx_qno;
 	unsigned char md_id = hif_ctrl->md_id;
-	struct dpmaif_rx_queue *rxq;
+	struct dpmaif_rx_queue *rxq = NULL;
 
 	if (!dump_multi && (qno >= DPMAIF_RXQ_NUM)) {
 		CCCI_MEM_LOG_TAG(md_id, TAG, "invalid rxq%d\n", qno);
@@ -360,7 +368,7 @@ static void dpmaif_dump_rxq_remain(struct hif_dpmaif_ctrl *hif_ctrl,
 static void dpmaif_dump_txq_remain(struct hif_dpmaif_ctrl *hif_ctrl,
 	unsigned int qno, int dump_multi)
 {
-	struct dpmaif_tx_queue *txq;
+	struct dpmaif_tx_queue *txq = NULL;
 	int i, tx_qno;
 	unsigned char md_id = hif_ctrl->md_id;
 
@@ -801,7 +809,6 @@ static void dump_drb_record(void)
  *
  * ========================================================
  */
-
 static int dpmaif_queue_broadcast_state(struct hif_dpmaif_ctrl *hif_ctrl,
 	enum HIF_STATE state, enum DIRECTION dir, unsigned char index)
 {
@@ -906,7 +913,7 @@ static int dpmaif_net_rx_push_thread(void *arg)
 	CCCI_BOOTUP_LOG(-1, TAG, "Using batch !!!\r\n");
 #endif
 
-	while (1) {
+	while (!kthread_should_stop()) {
 		if (skb_queue_empty(&queue->skb_list.skb_list)) {
 #ifdef USING_BATCHING
 			if (!list_empty(&gro_head)) {
@@ -929,11 +936,11 @@ static int dpmaif_net_rx_push_thread(void *arg)
 			ret = wait_event_interruptible(queue->rx_wq,
 				(!skb_queue_empty(&queue->skb_list.skb_list) ||
 				kthread_should_stop()));
+			ccmni_clr_flush_timer();
 			if (ret == -ERESTARTSYS)
-				continue;	/* FIXME */
+				continue;
 		}
-		if (kthread_should_stop())
-			break;
+
 		skb = ccci_skb_dequeue(&queue->skb_list);
 		if (!skb)
 			continue;
@@ -1063,10 +1070,10 @@ static inline void dpmaif_rx_msg_pit(struct dpmaif_rx_queue *rxq,
 static int dpmaif_alloc_rx_frag(struct dpmaif_bat_request *bat_req,
 		unsigned char q_num, unsigned int buf_cnt, int blocking)
 {
-	struct dpmaif_bat_t *cur_bat;
-	struct dpmaif_bat_page_t *cur_page;
-	void *data;
-	struct page *page;
+	struct dpmaif_bat_t *cur_bat = NULL;
+	struct dpmaif_bat_page_t *cur_page = NULL;
+	void *data = NULL;
+	struct page *page = NULL;
 	unsigned long long data_base_addr;
 	unsigned long offset;
 	int size = L1_CACHE_ALIGN(bat_req->pkt_buf_sz);
@@ -1390,8 +1397,8 @@ static int dpmaif_alloc_rx_buf(struct dpmaif_bat_request *bat_req,
 		unsigned char q_num, unsigned int buf_cnt, int blocking)
 {
 	struct sk_buff *new_skb = NULL;
-	struct dpmaif_bat_t *cur_bat;
-	struct dpmaif_bat_skb_t *cur_skb;
+	struct dpmaif_bat_t *cur_bat = NULL;
+	struct dpmaif_bat_skb_t *cur_skb = NULL;
 	int ret = 0;
 	unsigned int i;
 	unsigned int buf_space;
@@ -1497,7 +1504,7 @@ static int dpmaif_rx_set_data_to_skb(struct dpmaif_rx_queue *rxq,
 	int data_offset = 0;
 	#endif
 	unsigned int data_len;
-	unsigned int *temp_u32;
+	unsigned int *temp_u32 = NULL;
 
 	/* rx current skb data unmapping */
 	dma_unmap_single(ccci_md_get_dev_by_id(dpmaif_ctrl->md_id),
@@ -1687,7 +1694,7 @@ static int dpmaif_send_skb_to_net(struct dpmaif_rx_queue *rxq,
 	struct sk_buff *new_skb = cur_skb->skb;
 	int ret = 0;
 
-	struct lhif_header *lhif_h; /* for uplayer: port/ccmni */
+	struct lhif_header *lhif_h = NULL; /* for uplayer: port/ccmni */
 	struct ccci_header ccci_h; /* for collect debug info. */
 
 #if MD_GENERATION >= 6297
@@ -1897,7 +1904,7 @@ static int dpmaif_rx_start(struct dpmaif_rx_queue *rxq, unsigned short pit_cnt,
 #ifndef PIT_USING_CACHE_MEM
 	struct dpmaifq_normal_pit pkt_inf_s;
 #endif
-	struct dpmaifq_normal_pit *pkt_inf_t;
+	struct dpmaifq_normal_pit *pkt_inf_t = NULL;
 	unsigned short rx_cnt;
 	unsigned int pit_len = rxq->pit_size_cnt;
 	unsigned int cur_pit;
@@ -2323,9 +2330,10 @@ static unsigned short dpmaif_relase_tx_buffer(unsigned char q_num,
 	unsigned int release_cnt)
 {
 	unsigned int drb_entry_num, idx;
-	unsigned int *temp;
+	unsigned int *temp = NULL;
 	unsigned short cur_idx;
-	struct dpmaif_drb_pd *cur_drb, *drb_base =
+	struct dpmaif_drb_pd *cur_drb = NULL;
+	struct dpmaif_drb_pd *drb_base =
 		(struct dpmaif_drb_pd *)(dpmaif_ctrl->txq[q_num].drb_base);
 	struct sk_buff *skb_free = NULL;
 	struct dpmaif_tx_queue *txq = &dpmaif_ctrl->txq[q_num];
@@ -2474,6 +2482,27 @@ static int dpmaif_tx_release(unsigned char q_num, unsigned short budget)
 	}
 }
 
+static int dpmaif_wait_resume_done(void)
+{
+	int cnt = 0;
+
+	while (atomic_read(&dpmaif_ctrl->suspend_flag) == 1) {
+		cnt++;
+		if (cnt >= 1600000) {
+			CCCI_NORMAL_LOG(-1, TAG,
+				"[%s] warning: suspend_flag = 1; (cnt: %d)",
+				__func__, cnt);
+			return -1;
+		}
+	}
+
+	if (cnt)
+		CCCI_NORMAL_LOG(-1, TAG,
+			"[%s] suspend_flag = 0; (cnt: %d)",
+			__func__, cnt);
+
+	return 0;
+}
 
 #ifdef USING_TX_DONE_KERNEL_THREAD
 
@@ -2504,14 +2533,13 @@ int dpmaif_tx_done_kernel_thread(void *arg)
 
 	sched_setaffinity(0, &tmask);
 
-	while (1) {
+	while (!kthread_should_stop()) {
 		ret = wait_event_interruptible(txq->tx_done_wait,
 				(atomic_read(&txq->txq_done)
 				|| kthread_should_stop()));
-		if (kthread_should_stop())
-			break;
 		if (ret == -ERESTARTSYS)
 			continue;
+
 		atomic_set(&txq->txq_done, 0);
 		/* This is used to avoid race condition which may cause KE */
 		if (dpmaif_ctrl->dpmaif_state != HIFDPMAIF_STATE_PWRON) {
@@ -2601,6 +2629,11 @@ static void dpmaif_tx_done(struct work_struct *work)
 	int ret;
 	unsigned int L2TISAR0;
 
+	if (dpmaif_wait_resume_done() < 0)
+		queue_delayed_work(hif_ctrl->txq[txq->index].worker,
+				&hif_ctrl->txq[txq->index].dpmaif_tx_work,
+				msecs_to_jiffies(1000 / HZ));
+
 	/* This is used to avoid race condition which may cause KE */
 	if (dpmaif_ctrl->dpmaif_state != HIFDPMAIF_STATE_PWRON) {
 		CCCI_ERROR_LOG(dpmaif_ctrl->md_id, TAG,
@@ -2653,18 +2686,21 @@ static void dpmaif_tx_done(struct work_struct *work)
 
 static void set_drb_msg(unsigned char q_num, unsigned short cur_idx,
 	unsigned int pkt_len, unsigned short count_l, unsigned char channel_id,
-	unsigned short network_type)
+	unsigned short network_type, unsigned short ipv4, unsigned short l4)
 {
 	struct dpmaif_drb_msg *drb =
 		((struct dpmaif_drb_msg *)dpmaif_ctrl->txq[q_num].drb_base +
 		cur_idx);
 #ifdef DPMAIF_DEBUG_LOG
-	unsigned int *temp;
+	unsigned int *temp = NULL;
 #endif
 	struct dpmaif_drb_msg msg;
 
 	msg.dtyp = DES_DTYP_MSG;
+	msg.reserved = 0;
 	msg.c_bit = 1;
+	msg.r = 0;
+	msg.rsv = 0;
 	msg.packet_len = pkt_len;
 	msg.count_l = count_l;
 	msg.channel_id = channel_id;
@@ -2681,6 +2717,8 @@ static void set_drb_msg(unsigned char q_num, unsigned short cur_idx,
 		msg.network_type = 0;
 		break;
 	}
+	msg.ipv4 = ipv4;
+	msg.l4 = l4;
 #ifdef DPMAIF_DEBUG_LOG
 	temp = (unsigned int *)drb;
 	CCCI_HISTORY_LOG(dpmaif_ctrl->md_id, TAG,
@@ -2697,7 +2735,7 @@ static void set_drb_payload(unsigned char q_num, unsigned short cur_idx,
 		((struct dpmaif_drb_pd *)dpmaif_ctrl->txq[q_num].drb_base +
 		cur_idx);
 #ifdef DPMAIF_DEBUG_LOG
-	unsigned int *temp;
+	unsigned int *temp = NULL;
 #endif
 	struct dpmaif_drb_pd payload;
 
@@ -2708,6 +2746,7 @@ static void set_drb_payload(unsigned char q_num, unsigned short cur_idx,
 		payload.c_bit = 1;
 	payload.data_len = pkt_size;
 	payload.p_data_addr = data_addr&0xFFFFFFFF;
+	payload.reserved = 0;
 	payload.data_addr_ext = (data_addr>>32)&0xFF;
 #ifdef DPMAIF_DEBUG_LOG
 	temp = (unsigned int *)drb;
@@ -2756,14 +2795,48 @@ static void tx_force_md_assert(char buf[])
 	}
 }
 
+static inline int cs_type(struct sk_buff *skb)
+{
+	u32 packet_type = 0;
+	struct iphdr *iph = (struct iphdr *)skb->data;
+
+	packet_type = skb->data[0] & 0xF0;
+	if (packet_type == IPV6_VERSION) {
+		if (skb->ip_summed == CHECKSUM_NONE ||
+			skb->ip_summed == CHECKSUM_UNNECESSARY ||
+			skb->ip_summed == CHECKSUM_COMPLETE)
+			return 0;
+		else if (skb->ip_summed == CHECKSUM_PARTIAL)
+			return 2;
+		CCCI_ERROR_LOG(-1, TAG, "IPV6:invalid ip_summed:%u\n",
+			skb->ip_summed);
+		return 0;
+	} else if (packet_type == IPV4_VERSION) {
+		if (iph->check == 0)
+			return 0; /* No HW check sum */
+		if (skb->ip_summed == CHECKSUM_NONE ||
+			skb->ip_summed == CHECKSUM_UNNECESSARY ||
+			skb->ip_summed == CHECKSUM_COMPLETE)
+			return 0;
+		else if (skb->ip_summed == CHECKSUM_PARTIAL)
+			return 1;
+		CCCI_ERROR_LOG(-1, TAG, "IPV4:invalid checksum flags ipid:%x\n",
+			ntohs(iph->id));
+		return 0;
+	}
+
+	CCCI_ERROR_LOG(-1, TAG, "%s:invalid packet_type:%u\n",
+		__func__, packet_type);
+	return 0;
+}
 
 static int dpmaif_tx_send_skb(unsigned char hif_id, int qno,
 	struct sk_buff *skb, int skb_from_pool, int blocking)
 {
 	struct hif_dpmaif_ctrl *hif_ctrl = dpmaif_ctrl;
-	struct dpmaif_tx_queue *txq;
+	struct dpmaif_tx_queue *txq = NULL;
 	struct skb_shared_info *info = NULL;
-	void *data_addr;
+	void *data_addr = NULL;
 	unsigned int data_len;
 	int ret = 0;
 	unsigned short cur_idx, is_frag, is_last_one;
@@ -2777,10 +2850,14 @@ static int dpmaif_tx_send_skb(unsigned char hif_id, int qno,
 #ifdef MT6297
 	int total_size = 0;
 #endif
+	short cs_ipv4 = 0, cs_l4 = 0;
 
 	/* 1. parameters check*/
 	if (!skb)
 		return 0;
+
+	if (dpmaif_wait_resume_done() < 0)
+		return -EBUSY;
 
 	if (skb->mark & UIDMASK) {
 		g_dp_uid_mask_count++;
@@ -2937,8 +3014,13 @@ retry:
 	skb_pull(skb, sizeof(struct ccci_header));
 
 	/* 3.1 a msg drb first, then payload drb. */
+	if (cs_type(skb) == 1) {
+		cs_ipv4 = 1;
+		cs_l4 = 1;
+	} else if (cs_type(skb) == 2)
+		cs_l4 = 1;
 	set_drb_msg(txq->index, cur_idx, skb->len, prio_count,
-				ccci_h.data[0], skb->protocol);
+		ccci_h.data[0], skb->protocol, cs_ipv4, cs_l4);
 	record_drb_skb(txq->index, cur_idx, skb, 1, 0, 0, 0, 0);
 	/* for debug */
 	/*
@@ -3309,7 +3391,7 @@ static irqreturn_t dpmaif_isr(int irq, void *data)
 void mtk_ccci_affinity_rta(u32 irq_cpus, u32 push_cpus, int cpu_nr)
 {
 	struct cpumask imask, tmask;
-	int i;
+	unsigned int i;
 
 	cpumask_clear(&imask);
 	cpumask_clear(&tmask);
@@ -3343,6 +3425,7 @@ static int dpmaif_bat_init(struct dpmaif_bat_request *bat_req,
 {
 	int sw_buf_size = buf_type ? sizeof(struct dpmaif_bat_page_t) :
 		sizeof(struct dpmaif_bat_skb_t);
+	int retry = 0;
 
 	bat_req->bat_size_cnt = DPMAIF_DL_BAT_ENTRY_SIZE;
 	bat_req->skb_pkt_cnt = bat_req->bat_size_cnt;
@@ -3366,8 +3449,13 @@ static int dpmaif_bat_init(struct dpmaif_bat_request *bat_req,
 #endif
 	/* alloc buffer for AP SW to record skb information */
 
-	bat_req->bat_skb_ptr = kzalloc((bat_req->skb_pkt_cnt *
-		sw_buf_size), GFP_KERNEL);
+	for (retry = 0; retry < 5; retry++) {
+		bat_req->bat_skb_ptr = kzalloc((bat_req->skb_pkt_cnt *
+		sw_buf_size), GFP_KERNEL|__GFP_RETRY_MAYFAIL);
+		if (bat_req->bat_skb_ptr)
+			break;
+		CCCI_ERROR_LOG(-1, TAG, "alloc PIT memory fail retry%d\n", retry);
+	}
 	if (bat_req->bat_base == NULL || bat_req->bat_skb_ptr == NULL) {
 		CCCI_ERROR_LOG(-1, TAG, "bat request fail\n");
 		return LOW_MEMORY_BAT;
@@ -3380,7 +3468,9 @@ static int dpmaif_bat_init(struct dpmaif_bat_request *bat_req,
 static int dpmaif_rx_buf_init(struct dpmaif_rx_queue *rxq)
 {
 	int ret = 0;
-
+#ifdef PIT_USING_CACHE_MEM
+	int retry;
+#endif
 	/* PIT buffer init */
 	rxq->pit_size_cnt = DPMAIF_DL_PIT_ENTRY_SIZE;
 	/* alloc buffer for HW && AP SW */
@@ -3400,20 +3490,25 @@ static int dpmaif_rx_buf_init(struct dpmaif_rx_queue *rxq)
 	CCCI_HISTORY_LOG(-1, TAG, "pit dma_pool_alloc\n");
 #endif
 #endif
-#else
-	CCCI_BOOTUP_LOG(-1, TAG, "Using cacheable PIT memory\r\n");
-	rxq->pit_base = kmalloc((rxq->pit_size_cnt
-			* sizeof(struct dpmaifq_normal_pit)), GFP_KERNEL);
-	if (!rxq->pit_base) {
-		CCCI_ERROR_LOG(-1, TAG, "alloc PIT memory fail\r\n");
-		return -1;
-	}
-	rxq->pit_phy_addr = virt_to_phys(rxq->pit_base);
-#endif
 	if (rxq->pit_base == NULL) {
 		CCCI_ERROR_LOG(-1, TAG, "pit request fail\n");
 		return LOW_MEMORY_PIT;
 	}
+#else
+	CCCI_BOOTUP_LOG(-1, TAG, "Using cacheable PIT memory\r\n");
+	for (retry = 0; retry < 5; retry++) {
+		rxq->pit_base = kmalloc((rxq->pit_size_cnt
+			* sizeof(struct dpmaifq_normal_pit)), GFP_KERNEL|__GFP_RETRY_MAYFAIL);
+		if (rxq->pit_base)
+			break;
+		CCCI_ERROR_LOG(-1, TAG, "alloc PIT memory fail %d\n", retry);
+	}
+	if (!rxq->pit_base) {
+		CCCI_ERROR_LOG(-1, TAG, "alloc PIT memory fail\r\n");
+		return LOW_MEMORY_PIT;
+	}
+	rxq->pit_phy_addr = virt_to_phys(rxq->pit_base);
+#endif
 	memset(rxq->pit_base, 0, DPMAIF_DL_PIT_SIZE);
 	/* dpmaif_pit_init(rxq->pit_base, rxq->pit_size_cnt); */
 
@@ -3707,8 +3802,8 @@ static int dpmaif_txq_init(struct dpmaif_tx_queue *txq)
 /* we put initializations which takes too much time here: SW init only */
 int dpmaif_late_init(unsigned char hif_id)
 {
-	struct dpmaif_rx_queue *rx_q;
-	struct dpmaif_tx_queue *tx_q;
+	struct dpmaif_rx_queue *rx_q = NULL;
+	struct dpmaif_tx_queue *tx_q = NULL;
 	int ret, i;
 	unsigned int reg_val;
 
@@ -3759,7 +3854,9 @@ int dpmaif_late_init(unsigned char hif_id)
 	for (i = 0; i < DPMAIF_RXQ_NUM; i++) {
 		rx_q = &dpmaif_ctrl->rxq[i];
 		rx_q->index = i;
-		dpmaif_rxq_init(rx_q);
+		ret = dpmaif_rxq_init(rx_q);
+		if (ret < 0)
+			return ret;
 		rx_q->skb_idx = -1;
 	}
 
@@ -3775,7 +3872,9 @@ int dpmaif_late_init(unsigned char hif_id)
 	for (i = 0; i < DPMAIF_TXQ_NUM; i++) {
 		tx_q = &dpmaif_ctrl->txq[i];
 		tx_q->index = i;
-		dpmaif_txq_init(tx_q);
+		ret = dpmaif_txq_init(tx_q);
+		if (ret < 0)
+			return ret;
 	}
 
 	/* wakeup source init */
@@ -3805,8 +3904,8 @@ void __weak ccci_set_clk_by_id(int idx, unsigned int on)
 
 int dpmaif_start(unsigned char hif_id)
 {
-	struct dpmaif_rx_queue *rxq;
-	struct dpmaif_tx_queue *txq;
+	struct dpmaif_rx_queue *rxq = NULL;
+	struct dpmaif_tx_queue *txq = NULL;
 	int i, ret = 0;
 #ifdef MT6297
 	unsigned int reg_value;
@@ -3814,8 +3913,11 @@ int dpmaif_start(unsigned char hif_id)
 
 	if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_PWRON)
 		return 0;
-	else if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN)
-		dpmaif_late_init(hif_id);
+	else if (dpmaif_ctrl->dpmaif_state == HIFDPMAIF_STATE_MIN) {
+		ret = dpmaif_late_init(hif_id);
+		if (ret < 0)
+			return ret;
+	}
 #ifdef DPMAIF_DEBUG_LOG
 	CCCI_HISTORY_TAG_LOG(-1, TAG, "dpmaif:start\n");
 #endif
@@ -3965,8 +4067,8 @@ int dpmaif_start(unsigned char hif_id)
  */
 void dpmaif_stop_hw(void)
 {
-	struct dpmaif_rx_queue *rxq;
-	struct dpmaif_tx_queue *txq;
+	struct dpmaif_rx_queue *rxq = NULL;
+	struct dpmaif_tx_queue *txq = NULL;
 	unsigned int que_cnt, ret;
 	int count;
 
@@ -4115,10 +4217,10 @@ static int dpmaif_stop_txq(struct dpmaif_tx_queue *txq)
 static int dpmaif_stop_rxq(struct dpmaif_rx_queue *rxq)
 {
 	struct sk_buff *skb = NULL;
-	struct dpmaif_bat_skb_t *cur_skb;
+	struct dpmaif_bat_skb_t *cur_skb = NULL;
 #ifdef HW_FRG_FEATURE_ENABLE
 	struct page *page = NULL;
-	struct dpmaif_bat_page_t *cur_page;
+	struct dpmaif_bat_page_t *cur_page = NULL;
 #endif
 	int j, cnt;
 
@@ -4200,7 +4302,7 @@ static int dpmaif_stop_rxq(struct dpmaif_rx_queue *rxq)
 
 int dpmaif_stop_rx_sw(unsigned char hif_id)
 {
-	struct dpmaif_rx_queue *rxq;
+	struct dpmaif_rx_queue *rxq = NULL;
 	int i;
 
 	/* rx rx clear */
@@ -4213,7 +4315,7 @@ int dpmaif_stop_rx_sw(unsigned char hif_id)
 
 int dpmaif_stop_tx_sw(unsigned char hif_id)
 {
-	struct dpmaif_tx_queue *txq;
+	struct dpmaif_tx_queue *txq = NULL;
 	int i;
 
 	/*flush and release UL descriptor*/
@@ -4325,18 +4427,15 @@ int dpmaif_stop(unsigned char hif_id)
 	/* stop debug mechnism */
 	del_timer(&dpmaif_ctrl->traffic_monitor);
 
+	/* todo: CG set, gen97 use two CG, gen95 use one CG */
+	ccci_set_clk_by_id(1, 0);
 	#ifdef MT6297
-	/* todo: CG set */
-	ccci_set_clk_by_id(1, 0);
 	ccci_set_clk_by_id(2, 0);
-	/* 3. todo: reset IP */
-	dpmaif_hw_reset(dpmaif_ctrl->md_id);
-	#else
-	/* 3. todo: reset IP */
-	dpmaif_hw_reset(dpmaif_ctrl->md_id);
-	/* todo: CG set */
-	ccci_set_clk_by_id(1, 0);
 	#endif
+
+	/* 3. todo: reset IP */
+	dpmaif_hw_reset(dpmaif_ctrl->md_id);
+
 #ifdef DPMAIF_DEBUG_LOG
 	CCCI_HISTORY_LOG(-1, TAG, "dpmaif:stop end\n");
 #endif
@@ -4370,7 +4469,7 @@ static int dpmaif_start_queue(unsigned char hif_id, unsigned char qno,
 static int dpmaif_resume(unsigned char hif_id)
 {
 	struct hif_dpmaif_ctrl *hif_ctrl = dpmaif_ctrl;
-	struct dpmaif_tx_queue *queue;
+	struct dpmaif_tx_queue *queue = NULL;
 	int i, ret = 0;
 	unsigned int rel_cnt = 0;
 
@@ -4493,6 +4592,7 @@ int ccci_dpmaif_hif_init(unsigned char hif_id, unsigned char md_id)
 	hif_ctrl->md_id = md_id;
 	hif_ctrl->hif_id = hif_id;
 	dpmaif_ctrl = hif_ctrl;
+	atomic_set(&dpmaif_ctrl->suspend_flag, -1);
 
 #ifndef MT6297
 	/* HW: register, interrupt id,  */
@@ -4582,6 +4682,7 @@ int ccci_dpmaif_hif_init(unsigned char hif_id, unsigned char md_id)
 #ifdef MT6297
 	mtk_ccci_speed_monitor_init();
 #endif
+	atomic_set(&dpmaif_ctrl->suspend_flag, 0);
 	return 0;
 
 DPMAIF_INIT_FAIL:
@@ -4590,4 +4691,43 @@ DPMAIF_INIT_FAIL:
 
 	return ret;
 }
+static unsigned int g_suspend_cnt;
+static unsigned int g_resume_cnt;
 
+int dpmaif_suspend_noirq(struct device *dev)
+{
+	g_suspend_cnt++;
+
+	if ((!dpmaif_ctrl) || (atomic_read(&dpmaif_ctrl->suspend_flag) < 0))
+		return 0;
+
+	CCCI_NORMAL_LOG(-1, TAG, "[%s] suspend_cnt: %u\n", __func__, g_suspend_cnt);
+
+	atomic_set(&dpmaif_ctrl->suspend_flag, 1);
+
+	dpmaif_suspend(dpmaif_ctrl->hif_id);
+
+	return 0;
+}
+
+int dpmaif_resume_noirq(struct device *dev)
+{
+	g_resume_cnt++;
+
+	if ((!dpmaif_ctrl) || (atomic_read(&dpmaif_ctrl->suspend_flag) < 0))
+		return 0;
+
+	CCCI_NORMAL_LOG(-1, TAG,
+		"[%s] resume_cnt: %u\n", __func__, g_resume_cnt);
+
+	if (dpmaif_ctrl->dpmaif_state != HIFDPMAIF_STATE_PWRON &&
+		dpmaif_ctrl->dpmaif_state != HIFDPMAIF_STATE_EXCEPTION)
+		CCCI_ERROR_LOG(-1, TAG, "[%s] dpmaif_state: %d\n",
+			__func__, dpmaif_ctrl->dpmaif_state);
+	else
+		dpmaif_resume(dpmaif_ctrl->hif_id);
+
+	atomic_set(&dpmaif_ctrl->suspend_flag, 0);
+
+	return 0;
+}

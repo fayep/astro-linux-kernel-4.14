@@ -2385,7 +2385,8 @@ int rpmb_listenDci(void *data)
 		else
 #endif
 #ifdef CONFIG_MTK_UFS_SUPPORT
-			mc_ret = rpmb_execute_ufs(cmdId);
+			if (boot_type == BOOTDEV_UFS)
+				mc_ret = rpmb_execute_ufs(cmdId);
 #else
 		return -EFAULT;
 #endif
@@ -2515,11 +2516,16 @@ int rpmb_gp_listenDci(void *data)
 
 		/* Received exception. */
 		boot_type = get_boot_type();
+#if defined(CONFIG_MMC_MTK_PRO)
 		if (boot_type == BOOTDEV_SDMMC)
 			mc_ret = rpmb_gp_execute_emmc(cmdId);
+		else
+#endif
 #ifdef CONFIG_MTK_UFS_SUPPORT
-		else if (boot_type == BOOTDEV_UFS)
-			mc_ret = rpmb_gp_execute_ufs(cmdId);
+			if (boot_type == BOOTDEV_UFS)
+				mc_ret = rpmb_gp_execute_ufs(cmdId);
+#else
+		return -EFAULT;
 #endif
 
 		/* Notify the STH*/
@@ -2666,45 +2672,6 @@ long rpmb_ioctl_ufs(struct file *file, unsigned int cmd, unsigned long arg)
 	memset(&rpmbinfor, 0, sizeof(struct rpmb_infor));
 #endif
 
-#if defined(CONFIG_TRUSTKERNEL_TEE_RPMB_SUPPORT)
-	struct rpmb_request rpmbreq;
-	unsigned char *rpmb_frame = NULL;
-	struct rpmb_dev *rawdev_ufs_rpmb;
-
-	memset(&rpmbreq, 0, sizeof(rpmbreq));
-
-	err = copy_from_user(&rpmbreq,
-			(void *) arg, sizeof(rpmbreq));
-	if (err) {
-		MSG(ERR, "%s, copy from user failed with %x\n", __func__, err);
-		return -EFAULT;
-	}
-
-	if ((rpmbreq.nr * RPMB_DATA_FRAME_SIZE) > RPMB_DATA_BUFFER_SIZE) {
-		MSG(ERR, "%s, rpmb buffer too large\n", __func__);
-		return -EINVAL;
-	}
-
-	if (rpmbreq.nr != 0) {
-
-		rpmb_frame = kmalloc(rpmbreq.nr * RPMB_DATA_FRAME_SIZE, GFP_KERNEL);
-		if (rpmb_frame == NULL) {
-			MSG(ERR, "%s, failed to malloc rpmb buffer\n", __func__);
-			return -ENOMEM;
-		}
-
-		err = copy_from_user(rpmb_frame, rpmbreq.data_frame,
-				rpmbreq.nr * RPMB_DATA_FRAME_SIZE);
-		if (err) {
-			MSG(ERR, "%s, copy from user failed with %x\n", __func__, err);
-			kfree(rpmb_frame);
-
-			return -EFAULT;
-		}
-	}
-
-#endif
-
 	err = copy_from_user(&param, (void *)arg, sizeof(param));
 
 	if (err) {
@@ -2798,95 +2765,6 @@ long rpmb_ioctl_ufs(struct file *file, unsigned int cmd, unsigned long arg)
 				__func__, err);
 
 		break;
-
-#if defined(CONFIG_TRUSTKERNEL_TEE_RPMB_SUPPORT)
-
-	case RPMB_IOCTL_TKCORE_READ_DATA:
-		err = rpmb_req_read_data_ufs(
-					rpmb_frame, rpmbreq.nr);
-		if (err) {
-			MSG(ERR, "%s: rpmb read request IO error(%x)\n",
-				__func__, err);
-			kfree(rpmb_frame);
-			return err;
-		}
-
-		err = copy_to_user(rpmbreq.data_frame, rpmb_frame,
-			rpmbreq.nr * RPMB_DATA_FRAME_SIZE);
-
-		kfree(rpmb_frame);
-
-		if (err) {
-			MSG(ERR, "%s: copy to user failed: %x\n",
-				__func__, err);
-		}
-
-		break;
-
-	case RPMB_IOCTL_TKCORE_GET_CNT:
-		err = rpmb_req_get_wc_ufs(
-					NULL, NULL, rpmb_frame);
-		if (err) {
-			MSG(ERR, "%s: rpmb get write counter error(%x)\n",
-				__func__, err);
-			kfree(rpmb_frame);
-			return err;
-		}
-
-		err = copy_to_user(rpmbreq.data_frame, rpmb_frame,
-				rpmbreq.nr * RPMB_DATA_FRAME_SIZE);
-
-		kfree(rpmb_frame);
-
-		if (err) {
-			MSG(ERR, "%s: copy to user failed: %x\n",
-				__func__, err);
-		}
-
-		break;
-
-	case RPMB_IOCTL_TKCORE_WRITE_DATA:
-		err = rpmb_req_write_data_ufs(
-					rpmb_frame, rpmbreq.nr);
-		if (err) {
-			MSG(ERR, "%s: rpmb write request IO error(%x)\n",
-				__func__, err);
-			kfree(rpmb_frame);
-			return err;
-		}
-
-		// only one frame is useful for rpmb write
-		err = copy_to_user(rpmbreq.data_frame, rpmb_frame,
-					RPMB_DATA_FRAME_SIZE);
-
-		kfree(rpmb_frame);
-
-		if (err) {
-			MSG(ERR, "%s: copy to user failed: %x\n",
-				__func__, err);
-		}
-
-		break;
-
-	case RPMB_IOCTL_TKCORE_GET_WR_SIZE:
-
-		rawdev_ufs_rpmb = ufs_mtk_rpmb_get_raw_dev();
-		if (rawdev_ufs_rpmb) {
-			rpmbreq.rel_wr_sec_c = rpmb_get_rw_size(rawdev_ufs_rpmb);
-
-			err = copy_to_user((void *) arg,
-					&rpmbreq, sizeof(rpmbreq));
-			if (err) {
-				MSG(ERR, "%s: copy to user failed: %x\n",
-					__func__, err);
-			}
-		} else {
-			err = RPMB_ALLOC_ERROR;
-		}
-
-		break;
-
-#endif
 
 #if (defined(CONFIG_MICROTRUST_TEE_SUPPORT))
 	case RPMB_IOCTL_SOTER_WRITE_DATA:
@@ -3023,6 +2901,7 @@ long rpmb_ioctl_emmc(struct file *file, unsigned int cmd, unsigned long arg)
 		return -EFAULT;
 
 	card = mtk_msdc_host[0]->mmc->card;
+
 #else
 	card = NULL;
 	ret = -EFAULT;
@@ -3323,15 +3202,11 @@ static int __init rpmb_init(void)
 	major = MAJOR(dev);
 
 	boot_type = get_boot_type();
-#if defined(CONFIG_MMC_MTK_PRO)
 	if (boot_type == BOOTDEV_SDMMC)
 		cdev_init(&rpmb_dev, &rpmb_fops_emmc);
-	else
-#endif
 #ifdef CONFIG_MTK_UFS_SUPPORT
+	else if (boot_type == BOOTDEV_UFS)
 		cdev_init(&rpmb_dev, &rpmb_fops_ufs);
-#else
-		return -EFAULT;
 #endif
 
 	rpmb_dev.owner = THIS_MODULE;

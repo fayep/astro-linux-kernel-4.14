@@ -23,3 +23,4 @@ config MTK_NFC_CLKBUF_ENABLE
 	tristate "Enable clock buffer for NFC"
 	help
           Enable clock buffer from PMIC for NFC.
+

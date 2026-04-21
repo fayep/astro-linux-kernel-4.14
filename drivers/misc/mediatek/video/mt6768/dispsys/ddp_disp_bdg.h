@@ -20,9 +20,8 @@
 #include "lcm_drv.h"
 #include <linux/interrupt.h>
 
-#define HW_NUM			(1)
+#define HW_NUM			(2)
 #define RX_V12			(1720)
-#define _90HZ_
 #define _n36672c_
 #define _Disable_HS_DCO_
 #define _Disable_LP_TX_L023_
@@ -89,6 +88,7 @@ int bdg_tx_bist_pattern(enum DISP_BDG_ENUM module,
 int bdg_tx_set_mode(enum DISP_BDG_ENUM module,
 				void *cmdq, unsigned int mode);
 int bdg_mipi_clk_change(int msg, int en);
+int bdg_mipi_clk_change_for_resume(int msg, int en);
 int bdg_tx_start(enum DISP_BDG_ENUM module, void *cmdq);
 int bdg_tx_stop(enum DISP_BDG_ENUM module, void *cmdq);
 int bdg_tx_cmd_mode(enum DISP_BDG_ENUM module, void *cmdq);

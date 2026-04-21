@@ -286,6 +286,8 @@ struct display_primary_path_context {
 	unsigned int first_cfg;
 	/*DynFPS end*/
 #endif
+	/* change vfp for ap dsi and 6382 at same time */
+	bool vfp_chg_sync_bdg;
 };
 
 static inline char *lcm_power_state_to_string(enum lcm_power_state ps)
@@ -351,6 +353,12 @@ int primary_display_get_corner_pattern_height(void);
 void *primary_display_get_corner_pattern_top_va(void);
 void *primary_display_get_corner_pattern_bottom_va(void);
 #endif
+
+#ifdef OPLUS_BUG_STABILITY
+int _ioctl_get_lcm_module_info(unsigned long arg);
+int primary_display_shutdown(void);
+#endif
+
 int primary_display_get_pages(void);
 int primary_display_set_overlay_layer(struct primary_disp_input_config *input);
 int primary_display_is_alive(void);
@@ -409,6 +417,11 @@ int primary_display_get_original_height(void);
 int primary_display_lcm_ATA(void);
 int primary_display_setbacklight(unsigned int level);
 int primary_display_setbacklight_nolock(unsigned int level);
+int primary_display_set_lcm_hbm(bool en);
+int primary_display_hbm_wait(bool en);
+int primary_display_setlcm_func_call(
+void (*func4)(void *, void *, void *, void *),
+void *data1, void *data2, void *data3, void *data4);
 int primary_display_pause(PRIMARY_DISPLAY_CALLBACK callback,
 	unsigned int user_data);
 int primary_display_switch_dst_mode(int mode);

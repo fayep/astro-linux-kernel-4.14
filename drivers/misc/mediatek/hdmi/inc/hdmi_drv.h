@@ -14,7 +14,7 @@
 #ifndef __HDMI_DRV_H__
 #define __HDMI_DRV_H__
 #ifndef CONFIG_MTK_INTERNAL_HDMI_SUPPORT
-//#include "lcm_drv.h"
+#include "lcm_drv.h"
 #endif
 #ifdef HDMI_MT8193_SUPPORT
 #include "mt8193hdmictrl.h"
@@ -30,7 +30,7 @@
 #endif
 
 #ifdef CONFIG_CUSTOM_KERNEL_HDMI
-//#include "extd_hdmi.h"
+#include "extd_hdmi.h"
 #endif
 
 enum HDMI_TASK_COMMAND_TYPE_T {
@@ -308,7 +308,7 @@ struct HDMI_PARAMS {
 	int is_3d_support;
 	unsigned int input_clock;
 #ifndef CONFIG_MTK_INTERNAL_HDMI_SUPPORT
-	//struct LCM_DSI_PARAMS dsi_params;
+	struct LCM_DSI_PARAMS dsi_params;
 #endif
 };
 
@@ -515,8 +515,7 @@ struct HDMI_DRIVER {
 	void (*write)(unsigned char u8Reg, unsigned char u8Data);
 	void (*log_enable)(bool enable);
 #ifdef CONFIG_CUSTOM_KERNEL_HDMI
-	//void (*getedid)(struct _HDMI_EDID_T *pv_get_info);
-	void (*getedid)(void *pv_get_info);
+	void (*getedid)(struct _HDMI_EDID_T *pv_get_info);
 #else
 	void (*getedid)(void *pv_get_info);
 #endif

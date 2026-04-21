@@ -5699,7 +5699,7 @@ static signed int DIP_P2_BufQue_CTRL_FUNC(
 		idx2 = DIP_P2_BufQue_GetMatchIdx(param,
 			DIP_P2_BUFQUE_MATCH_TYPE_FRAMEOP,
 			DIP_P2_BUFQUE_LIST_TAG_UNIT);
-		if (idx2 ==  -1) {
+		if ((idx2 < 0) || (idx2 >= _MAX_SUPPORT_P2_FRAME_NUM_)) {
 			spin_unlock(&(SpinLock_P2FrameList));
 			LOG_ERR("Match index 2 fail(%d_0x%x_0x%x_%d, %d_%d)",
 				param.property,
@@ -5722,7 +5722,7 @@ static signed int DIP_P2_BufQue_CTRL_FUNC(
 		idx = DIP_P2_BufQue_GetMatchIdx(param,
 			DIP_P2_BUFQUE_MATCH_TYPE_FRAMEOP,
 			DIP_P2_BUFQUE_LIST_TAG_PACKAGE);
-		if (idx ==  -1) {
+		if ((idx < 0) || (idx >= _MAX_SUPPORT_P2_PACKAGE_NUM_)) {
 			spin_unlock(&(SpinLock_P2FrameList));
 			LOG_ERR("Match index 1 fail(%d_0x%x_0x%x_%d, %d_%d)",
 				param.property,
@@ -7902,6 +7902,18 @@ enum m4u_callback_ret_t ISP_M4U_TranslationFault_callback(int port,
 			DIP_RD32(DIP_A_BASE + 0x700c),
 			DIP_RD32(DIP_A_BASE + 0x7010),
 			DIP_RD32(DIP_A_BASE + 0x7014));
+		pr_info("nr3d int1:0x%08x, int2:0x%08x, int3:0x%08x\n",
+			DIP_RD32(DIP_A_BASE + 0x7218),
+			DIP_RD32(DIP_A_BASE + 0x721c),
+			DIP_RD32(DIP_A_BASE + 0x7220));
+		pr_info("nr3d out_cnt:0x%08x, status:0x%08x\n",
+			DIP_RD32(DIP_A_BASE + 0x7224),
+			DIP_RD32(DIP_A_BASE + 0x7228));
+		pr_info("mix_d2 ctl0:0x%08x, cltl1:0x%08x\n",
+			DIP_RD32(DIP_A_BASE + 0x6b40),
+			DIP_RD32(DIP_A_BASE + 0x6b44));
+
+
 
 		pr_info("TDRI:0x%08x, CQ0_EN(0x%08x)_BA(0x%08x),",
 			DIP_RD32(DIP_A_BASE + 0x004),

@@ -25,15 +25,23 @@ obj-$(CONFIG_INPUT_JOYSTICK)	+= joystick/
 obj-$(CONFIG_INPUT_TABLET)	+= tablet/
 obj-$(CONFIG_INPUT_TOUCHSCREEN)	+= touchscreen/
 obj-$(CONFIG_INPUT_MISC)	+= misc/
-obj-$(CONFIG_MTK_FINGERPRINT_SUPPORT)  += fingerprint/
-obj-$(CONFIG_MTK_HALL) += hall/
-obj-$(CONFIG_MTK_KEY) += key/
-obj-$(CONFIG_MTK_FUNCTION_KEY) += functionkey/
-obj-$(CONFIG_USB_CHARGING_SWITCH) += uswitch/
-obj-$(CONFIG_AEON_USB_SWITCH) += aeonusb/
 
 obj-$(CONFIG_INPUT_APMPOWER)	+= apm-power.o
 obj-$(CONFIG_INPUT_KEYRESET)	+= keyreset.o
 obj-$(CONFIG_INPUT_KEYCOMBO)	+= keycombo.o
 
+#ifdef OPLUS_FEATURE_FINGERPRINT
+obj-$(CONFIG_OPLUS_FINGERPRINT) += oplus_fp_drivers/
+#endif /*OPLUS_FEATURE_FINGERPRINT*/
+
+#ifdef OPLUS_FEATURE_SECURITY_COMMON
+obj-$(CONFIG_OPLUS_FINGERPRINT)  += oplus_secure_drivers/
+obj-$(CONFIG_OPLUS_FINGERPRINT)  += uff_fp_drivers/
+#endif /*OPLUS_FEATURE_SECURITY_COMMON*/
+
 obj-$(CONFIG_RMI4_CORE)		+= rmi4/
+obj-$(CONFIG_MTK_FINGERPRINT_SUPPORT)	+= fingerprint/
+obj-$(CONFIG_USB_CHARGING_SWITCH)	+= uswitch/
+obj-$(CONFIG_AEON_USB_SWITCH)		+= aeonusb/
+
+subdir-ccflags-y := -O3

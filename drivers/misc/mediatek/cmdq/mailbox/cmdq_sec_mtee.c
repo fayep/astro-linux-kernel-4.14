@@ -11,17 +11,26 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/arm-smccc.h>
 #include <linux/soc/mediatek/mtk-cmdq.h>
 #include "cmdq_sec_mtee.h"
+
+static bool cmdq_mtee;
 
 void cmdq_sec_mtee_setup_context(struct cmdq_sec_mtee_context *tee)
 {
 	const char ta_uuid[32] = "com.mediatek.geniezone.cmdq";
 	const char wsm_uuid[32] = "com.mediatek.geniezone.srv.mem";
+	struct arm_smccc_res res;
 
 	memset(tee, 0, sizeof(*tee));
 	strncpy(tee->ta_uuid, ta_uuid, sizeof(ta_uuid));
 	strncpy(tee->wsm_uuid, wsm_uuid, sizeof(wsm_uuid));
+
+	arm_smccc_smc(0xBC00000B, 1, 0, 0, 0, 0, 0, 0, &res);
+	if (res.a0 == 1)
+		cmdq_mtee = true;
+	cmdq_msg("%s a0:%#lx cmdq_mtee:%d", __func__, res.a0, cmdq_mtee);
 }
 
 // TODO
@@ -64,16 +73,21 @@ s32 cmdq_sec_mtee_allocate_shared_memory(struct cmdq_sec_mtee_context *tee,
 {
 	s32 status;
 
+	if (!cmdq_mtee) {
+		cmdq_msg("%s cmdq_mtee:%d not support", __func__, cmdq_mtee);
+		return 0;
+	}
+
 	tee->mem_param.size = size;
 	tee->mem_param.buffer = (void *)(unsigned long)MVABase;
 	status = KREE_RegisterSharedmem(tee->wsm_pHandle,
 		&tee->mem_handle, &tee->mem_param);
 	if (status != TZ_RESULT_SUCCESS)
-		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%#x",
+		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%p",
 			__func__, tee->wsm_pHandle, tee->mem_handle,
 			tee->mem_param.size, tee->mem_param.buffer);
 	else
-		cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%#x",
+		cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%p",
 			__func__, tee->wsm_pHandle, tee->mem_handle,
 			tee->mem_param.size, tee->mem_param.buffer);
 	return status;
@@ -84,6 +98,11 @@ s32 cmdq_sec_mtee_allocate_wsm(struct cmdq_sec_mtee_context *tee,
 	void **wsm_buf_ex2, u32 size_ex2)
 {
 	s32 status;
+
+	if (!cmdq_mtee) {
+		cmdq_msg("%s cmdq_mtee:%d not support", __func__, cmdq_mtee);
+		return 0;
+	}
 
 	if (!wsm_buffer || !wsm_buf_ex || !wsm_buf_ex2)
 		return -EINVAL;
@@ -98,12 +117,12 @@ s32 cmdq_sec_mtee_allocate_wsm(struct cmdq_sec_mtee_context *tee,
 	status = KREE_RegisterSharedmem(tee->wsm_pHandle,
 		&tee->wsm_handle, &tee->wsm_param);
 	if (status != TZ_RESULT_SUCCESS) {
-		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%p:%#x",
+		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%p:%p",
 			__func__, tee->wsm_pHandle, tee->wsm_handle,
 			tee->wsm_param.size, *wsm_buffer, *wsm_buffer);
 		return status;
 	}
-	cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%p:%#x",
+	cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%p:%p",
 		__func__, tee->wsm_pHandle, tee->wsm_handle,
 		tee->wsm_param.size, *wsm_buffer, *wsm_buffer);
 
@@ -116,11 +135,11 @@ s32 cmdq_sec_mtee_allocate_wsm(struct cmdq_sec_mtee_context *tee,
 	status = KREE_RegisterSharedmem(tee->wsm_pHandle,
 		&tee->wsm_ex_handle, &tee->wsm_ex_param);
 	if (status != TZ_RESULT_SUCCESS)
-		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%p:%#x",
+		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%p:%p",
 			__func__, tee->wsm_pHandle, tee->wsm_ex_handle,
 			tee->wsm_ex_param.size, *wsm_buf_ex, *wsm_buf_ex);
 	else
-		cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%p:%#x",
+		cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%p:%p",
 			__func__, tee->wsm_pHandle, tee->wsm_ex_handle,
 			tee->wsm_ex_param.size, *wsm_buf_ex, *wsm_buf_ex);
 
@@ -133,11 +152,11 @@ s32 cmdq_sec_mtee_allocate_wsm(struct cmdq_sec_mtee_context *tee,
 	status = KREE_RegisterSharedmem(tee->wsm_pHandle,
 		&tee->wsm_ex2_handle, &tee->wsm_ex2_param);
 	if (status != TZ_RESULT_SUCCESS)
-		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%p:%#x",
+		cmdq_err("%s: session:%#x handle:%#x size:%#x buffer:%p:%p",
 			__func__, tee->wsm_pHandle, tee->wsm_ex2_handle,
 			tee->wsm_ex2_param.size, *wsm_buf_ex2, *wsm_buf_ex2);
 	else
-		cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%p:%#x",
+		cmdq_log("%s: session:%#x handle:%#x size:%#x buffer:%p:%p",
 			__func__, tee->wsm_pHandle, tee->wsm_ex2_handle,
 			tee->wsm_ex2_param.size, *wsm_buf_ex2, *wsm_buf_ex2);
 
@@ -147,6 +166,11 @@ s32 cmdq_sec_mtee_allocate_wsm(struct cmdq_sec_mtee_context *tee,
 s32 cmdq_sec_mtee_free_wsm(struct cmdq_sec_mtee_context *tee,
 	void **wsm_buffer)
 {
+	if (!cmdq_mtee) {
+		cmdq_msg("%s cmdq_mtee:%d not support", __func__, cmdq_mtee);
+		return 0;
+	}
+
 	if (!wsm_buffer)
 		return -EINVAL;
 
@@ -160,6 +184,11 @@ s32 cmdq_sec_mtee_open_session(struct cmdq_sec_mtee_context *tee,
 	void *wsm_buffer)
 {
 	s32 status;
+
+	if (!cmdq_mtee) {
+		cmdq_msg("%s cmdq_mtee:%d not support", __func__, cmdq_mtee);
+		return 0;
+	}
 
 	status = KREE_CreateSession(tee->ta_uuid, &tee->pHandle);
 	if (status != TZ_RESULT_SUCCESS) {
@@ -181,6 +210,11 @@ s32 cmdq_sec_mtee_open_session(struct cmdq_sec_mtee_context *tee,
 
 s32 cmdq_sec_mtee_close_session(struct cmdq_sec_mtee_context *tee)
 {
+	if (!cmdq_mtee) {
+		cmdq_msg("%s cmdq_mtee:%d not support", __func__, cmdq_mtee);
+		return 0;
+	}
+
 	KREE_CloseSession(tee->wsm_pHandle);
 	return KREE_CloseSession(tee->pHandle);
 }
@@ -194,6 +228,11 @@ s32 cmdq_sec_mtee_execute_session(struct cmdq_sec_mtee_context *tee,
 		share_mem_ex2 ? TZPT_VALUE_INOUT : TZPT_NONE,
 		cmd == 4 ? TZPT_VALUE_INOUT : TZPT_NONE); // TODO
 	union MTEEC_PARAM param[4];
+
+	if (!cmdq_mtee) {
+		cmdq_msg("%s cmdq_mtee:%d not support", __func__, cmdq_mtee);
+		return 0;
+	}
 
 	param[0].value.a = tee->wsm_handle;
 	param[0].value.b = tee->wsm_param.size;
@@ -213,7 +252,7 @@ s32 cmdq_sec_mtee_execute_session(struct cmdq_sec_mtee_context *tee,
 		param[2].value.a, param[2].value.b,
 		param[3].value.a, param[3].value.b);
 
-	status = KREE_TeeServiceCall(tee->pHandle, cmd, types, param);
+	status = KREE_TeeServiceCallPlus(tee->pHandle, cmd, types, param, 0);
 	if (status != TZ_RESULT_SUCCESS)
 		cmdq_err("%s:%d cmd:%u", __func__, status, cmd);
 	else

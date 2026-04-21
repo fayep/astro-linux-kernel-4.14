@@ -29,9 +29,6 @@
 #define MTK_EINT_DBNC_RST_BIT		  (0x1 << 1)
 #define MTK_EINT_DBNC_SET_EN		  (0x1 << 0)
 
-static struct wakeup_source *eint_irq_lock;
-#define __irqd_to_state(d) ACCESS_PRIVATE((d)->common, state_use_accessors)
-
 static const struct mtk_eint_regs mtk_generic_eint_regs = {
 	.stat      = 0x000,
 	.ack       = 0x040,
@@ -322,23 +319,12 @@ static void mtk_eint_irq_release_resources(struct irq_data *d)
 	gpiochip_unlock_as_irq(gpio_c, gpio_n);
 }
 
-static void mtk_eint_mask_ack(struct irq_data *d)
-{
-	mtk_eint_mask(d);
-	mtk_eint_ack(d);
-
-	if ((d->irq == 172) && (__irqd_to_state(d) & IRQD_WAKEUP_STATE))
-		__pm_wakeup_event(eint_irq_lock, jiffies_to_msecs(1 * HZ));
-
-}
-
 static struct irq_chip mtk_eint_irq_chip = {
 	.name = "mt-eint",
 	.irq_disable = mtk_eint_mask,
 	.irq_mask = mtk_eint_mask,
 	.irq_unmask = mtk_eint_unmask,
 	.irq_ack = mtk_eint_ack,
-	.irq_mask_ack = mtk_eint_mask_ack,
 	.irq_set_type = mtk_eint_set_type,
 	.irq_set_wake = mtk_eint_irq_set_wake,
 	.irq_request_resources = mtk_eint_irq_request_resources,
@@ -421,6 +407,9 @@ static void mtk_eint_irq_handler(struct irq_desc *desc)
 								 index);
 			}
 
+			if (irq_get_irq_data(virq) == NULL) {
+				continue;
+			}
 			if (eint->eint_sw_debounce_en[index]) {
 				mtk_eint_mask(irq_get_irq_data(virq));
 				mtk_eint_sw_debounce_start(eint,
@@ -483,7 +472,7 @@ int mtk_eint_set_debounce(struct mtk_eint *eint, unsigned long eint_num,
 	if (!mtk_eint_can_en_debounce(eint, eint_num))
 		return -EINVAL;
 
-	dbnc = ARRAY_SIZE(debounce_time);
+	dbnc = ARRAY_SIZE(debounce_time) - 1U;
 	for (i = 0; i < ARRAY_SIZE(debounce_time); i++) {
 		if (debounce <= debounce_time[i]) {
 			dbnc = i;
@@ -625,8 +614,6 @@ int mtk_eint_do_init(struct mtk_eint *eint)
 	g_eint = eint;
 
 	register_syscore_ops(&mtk_eint_syscore_ops);
-
-	eint_irq_lock = wakeup_source_register(eint->dev, "eint_irq_lock");
 
 	return 0;
 }

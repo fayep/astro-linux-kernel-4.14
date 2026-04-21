@@ -25,7 +25,6 @@
 
 #include <linux/tee_core.h>
 #include <linux/tee_ioc.h>
-#include <linux/cred.h>
 
 #include <tee_shm.h>
 #include <tee_supp_com.h>
@@ -688,86 +687,6 @@ static void get_params(struct tee_data *data,
 	}
 }
 
-static inline uid_t getuid(void)
-{
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
-#include "linux/uidgid.h"
-	// current_uid() returns struct in newer kernels
-	return __kuid_val(current_uid());
-#else
-	return current_uid();
-#endif
-}
-
-/* user application group */
-static bool verify_fill_clnt_login(struct teesmc_meta_open_session *meta,
-					uint32_t method, uint32_t gid_in)
-{
-	int i;
-	uint32_t appid, userid;
-
-	bool found_group = false;
-	struct group_info *group_info;
-
-	uid_t uid = getuid();
-
-	if (uid >= 100000) {
-		appid = uid % 100000;
-		userid = uid - appid;
-	} else {
-		userid = uid;
-		appid = 0;
-	}
-
-	meta->clnt_login = method;
-	memset(meta->clnt_uuid, 0, sizeof(meta->uuid));
-
-	switch (meta->clnt_login) {
-		case TEEC_LOGIN_PUBLIC:
-			break;
-
-		case TEEC_LOGIN_USER:
-			memcpy(meta->clnt_uuid, &userid, sizeof(userid));
-			break;
-
-		case TEEC_LOGIN_APPLICATION:
-			memcpy(meta->clnt_uuid + sizeof(uint32_t),
-				&appid, sizeof(appid));
-			break;
-
-		case TEEC_LOGIN_USER_APPLICATION:
-			//id of user & app are all included in uid
-			memcpy(meta->clnt_uuid, &userid, sizeof(userid));
-			memcpy(meta->clnt_uuid + sizeof(uint32_t),
-				&appid, sizeof(appid));
-			break;
-
-		case TEEC_LOGIN_GROUP_APPLICATION:
-			memcpy(meta->clnt_uuid + sizeof(uint32_t),
-				&appid, sizeof(appid));
-
-		case TEEC_LOGIN_GROUP:
-			group_info = get_current_groups();
-			for (i = 0; i < group_info->ngroups; i++) {
-				kgid_t gid = group_info->gid[i];
-				if (gid.val == gid_in) {
-					found_group = true;
-					break;
-				}
-			}
-
-			if (found_group == false && gid_in != uid) {
-				return false;
-			}
-
-			memcpy(meta->clnt_uuid + sizeof(uint32_t) + sizeof(uint32_t),
-				&gid_in, sizeof(gid_in));
-			break;
-	}
-
-	return true;
-}
-
 /*
  * tee_open_session - invoke TEE to open a GP TEE session
  */
@@ -842,12 +761,7 @@ static int tz_open(struct tee_session *sess, struct tee_cmd *cmd)
 
 	if (uuid != NULL)
 		memcpy(meta->uuid, uuid, TEESMC_UUID_LEN);
-
-	if (!verify_fill_clnt_login(meta,
-				cmd->connection_method, cmd->connection_data)) {
-		ret = -EPERM;
-		goto out;
-	}
+	meta->clnt_login = 0; /* FIXME: is this reliable ? used ? */
 
 	params32 += num_meta;
 	set_params(ptee, params32, cmd->param.type, &cmd->param);
@@ -863,7 +777,6 @@ static int tz_open(struct tee_session *sess, struct tee_cmd *cmd)
 	} else
 		ret = -EBUSY;
 
-out:
 	free_tee_arg(ptee, parg32);
 	free_tee_arg(ptee, pmeta);
 

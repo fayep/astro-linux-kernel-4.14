@@ -11,6 +11,8 @@ menuconfig INPUT_TOUCHSCREEN
 
 source "drivers/input/touchscreen/mediatek/Kconfig"
 
+source "drivers/input/touchscreen/NT36672C/Kconfig"
+
 if INPUT_TOUCHSCREEN
 
 config TOUCHSCREEN_PROPERTIES
@@ -1255,19 +1257,8 @@ config TOUCHSCREEN_MTK_TOUCH
 
          To compile this dirver for used touch IC.
 
-config TOUCHSCREEN_MTK_8789P1_8185P3
-       bool "8789p1_8185p3 for Mediatek package"
-	default n
-	help
-	  Say Y here if you have hxchipset touch panel.
-
-	  If unsure, say N.
-
-	  To compile this dirver as a module, choose M here: the
-	  module will be called.
-
-source "drivers/input/touchscreen/touch_8789p1_8185p3/Kconfig"
+#ifdef OPLUS_FEATURE_TP_BASIC
+source "drivers/input/touchscreen/oplus_touchscreen/Kconfig"
+#endif /* OPLUS_FEATURE_TP_BASIC */
 
 endif
-
-

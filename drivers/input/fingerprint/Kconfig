@@ -14,20 +14,20 @@ config MTK_FINGERPRINT_SUPPORT
 	  driver will support fingerprint function
 
 config CDFINGERPRINT_FP
-    bool "cd Fingerprint fp"
-    default n
-    ---help---
-    cd fingerprint chip.	  
-	  
+	bool "CDF Fingerprint (fps1098)"
+	default n
+	help
+	  CDFinger fps1098 fingerprint sensor driver.
+
 config MTK_FINGERPRINT_SELECT
 	string "sensor type"
 	default "NA"
 
-
 endmenu
+
 config MTK_SIMSWAP_AW6302
-        tristate "aw6302_driver"
-        default y
-        help
-           aw6302_driver
+	tristate "AW6302 fingerprint driver"
+	default y
+	help
+	  AW6302 fingerprint sensor driver.
 source "drivers/input/fingerprint/aw6302_driver/Kconfig"

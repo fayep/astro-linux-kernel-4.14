@@ -82,7 +82,6 @@ static int handle_nonpreempt_rpc(struct smc_param *p)
 {
 	uint32_t func_id = TEESMC_RETURN_GET_RPC_FUNC(p->a0);
 
-#if defined(CONFIG_TRUSTKERNEL_TEE_FP_SUPPORT)
 	/* for compatibility with legacy tee-os which
 	 * does not support clkmgr
 	 */
@@ -90,20 +89,18 @@ static int handle_nonpreempt_rpc(struct smc_param *p)
 		p->a1 = tee_clkmgr_handle(p->a1, p->a2);
 		return 0;
 	}
-#endif
 
 	if ((func_id & 0xff) != T6SMC_RPC_NONPREEMPT_CMD)
 		return 1;
 
 	switch (T6SMC_RPC_NONPREEMPT_GET_FUNC(p->a0)) {
-#if defined(CONFIG_TRUSTKERNEL_TEE_FP_SUPPORT)
 	case T6SMC_RPC_CLKMGR_CMD:
 		/* compatible with old interface */
 		p->a1 = tee_clkmgr_handle(p->a1,
 			(p->a1 & TEE_CLKMGR_TOKEN_NOT_LEGACY) ?
 				p->a2 : (p->a2 | TEE_CLKMGR_OP_ENABLE));
 		break;
-#endif
+
 	default:
 		pr_err("Unknown non-preempt rpc cmd: 0x%llx\n",
 			(unsigned long long) p->a0);

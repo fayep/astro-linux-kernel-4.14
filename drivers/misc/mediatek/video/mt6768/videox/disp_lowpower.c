@@ -334,10 +334,12 @@ int primary_display_dsi_vfp_change(int state)
 	struct cmdqRecStruct *handle = NULL;
 	struct LCM_PARAMS *params;
 	unsigned int apply_vfp = 0;
-	if (bdg_is_bdg_connected() == 1)
-		cmdqRecCreate(CMDQ_SCENARIO_PRIMARY_DISP, &handle);
-	else
-		cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &handle);
+	ret = cmdqRecCreate(CMDQ_SCENARIO_DISP_ESD_CHECK, &handle);
+	if (ret) {
+		DISPERR("%s:%d, create cmdq handle fail!ret=%d\n",
+			__func__, __LINE__, ret);
+		return -1;
+	}
 
 	cmdqRecReset(handle);
 
@@ -374,14 +376,13 @@ int primary_display_dsi_vfp_change(int state)
 	}
 
 	if (state == 1 || state == 0) {
-		if (bdg_is_bdg_connected() == 1) {
+		if (pgc != NULL && pgc->vfp_chg_sync_bdg
+				&& bdg_is_bdg_connected() == 1) {
 			cmdqRecWait(handle, CMDQ_EVENT_MUTEX0_STREAM_EOF);
 
 			/* 2.stop dsi vdo mode */
 			dpmgr_path_build_cmdq(primary_get_dpmgr_handle(), handle,
 						CMDQ_STOP_VDO_MODE, 0);
-
-			cmdqRecClearEventToken(handle, CMDQ_EVENT_MUTEX0_STREAM_EOF);
 
 			dpmgr_path_ioctl(primary_get_dpmgr_handle(), handle,
 						DDP_DSI_PORCH_CHANGE, &apply_vfp);
@@ -393,8 +394,6 @@ int primary_display_dsi_vfp_change(int state)
 			ddp_mutex_set_sof_wait(dpmgr_path_get_mutex(primary_get_dpmgr_handle()),
 						handle, 0);
 
-			_blocking_flush();
-
 			cmdqRecFlush(handle);
 		} else {
 			dpmgr_path_ioctl(primary_get_dpmgr_handle(), handle,
@@ -402,7 +401,7 @@ int primary_display_dsi_vfp_change(int state)
 		}
 	}
 
-	if (bdg_is_bdg_connected() != 1)
+	if (pgc != NULL && !pgc->vfp_chg_sync_bdg)
 		cmdqRecFlushAsync(handle);
 
 	cmdqRecDestroy(handle);
@@ -751,25 +750,29 @@ void _primary_display_enable_mmsys_clk(void)
 		dpmgr_path_connect(primary_get_ovl2mem_handle(), CMDQ_DISABLE);
 
 	data_config = dpmgr_path_get_last_config(primary_get_dpmgr_handle());
-	data_config->dst_dirty = 1;
-	data_config->ovl_dirty = 1;
-	data_config->rdma_dirty = 1;
-	data_config->ovl_dirty = 1;
-	dpmgr_path_config(primary_get_dpmgr_handle(), data_config,
-		NULL);
-
+	if (data_config != NULL) {
+		data_config->dst_dirty = 1;
+		data_config->ovl_dirty = 1;
+		data_config->rdma_dirty = 1;
+		data_config->ovl_dirty = 1;
+		dpmgr_path_config(primary_get_dpmgr_handle(), data_config,
+			NULL);
+	}
 	if (primary_display_is_decouple_mode()) {
 		data_config =
 			dpmgr_path_get_last_config(primary_get_dpmgr_handle());
-		data_config->rdma_dirty = 1;
-		dpmgr_path_config(primary_get_dpmgr_handle(), data_config,
-			NULL);
-
+		if (data_config != NULL) {
+			data_config->rdma_dirty = 1;
+			dpmgr_path_config(primary_get_dpmgr_handle(), data_config,
+				NULL);
+		}
 		data_config = dpmgr_path_get_last_config(
-			primary_get_ovl2mem_handle());
-		data_config->dst_dirty = 1;
-		dpmgr_path_config(primary_get_ovl2mem_handle(), data_config,
-			NULL);
+		primary_get_ovl2mem_handle());
+		if (data_config != NULL) {
+			data_config->dst_dirty = 1;
+			dpmgr_path_config(primary_get_ovl2mem_handle(), data_config,
+				NULL);
+		}
 		dpmgr_path_ioctl(primary_get_ovl2mem_handle(), NULL,
 			DDP_OVL_GOLDEN_SETTING, &gset_arg);
 	} else {
@@ -1126,10 +1129,10 @@ int primary_display_request_dvfs_perf(
 			opp_level = HRT_OPP_LEVEL_LEVEL2;
 			break;
 		case HRT_LEVEL_DEFAULT:
-			opp_level = HRT_OPP_LEVEL_LEVEL0;
+			opp_level = HRT_OPP_LEVEL_DEFAULT;
 			break;
 		default:
-			opp_level = HRT_OPP_LEVEL_LEVEL0;
+			opp_level = HRT_OPP_LEVEL_DEFAULT;
 			break;
 		}
 #endif

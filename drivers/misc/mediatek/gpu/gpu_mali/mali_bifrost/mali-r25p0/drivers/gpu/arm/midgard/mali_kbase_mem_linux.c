@@ -55,6 +55,7 @@
 
 #ifdef CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM
 #include <trusted_mem_api.h>
+#include <mtk/ion_drv.h>
 #include <mtk/ion_sec_heap.h>
 #endif
 #if ((KERNEL_VERSION(5, 3, 0) <= LINUX_VERSION_CODE) || \

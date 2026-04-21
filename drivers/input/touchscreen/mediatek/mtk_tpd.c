@@ -26,13 +26,11 @@
 #include <linux/compat.h>
 #endif
 
-extern unsigned char IsAeonHdmi;
-
 #if defined(CONFIG_MTK_S3320) || defined(CONFIG_MTK_S3320_50) \
 	|| defined(CONFIG_MTK_S3320_47) || defined(CONFIG_MTK_MIT200) \
 	|| defined(CONFIG_TOUCHSCREEN_SYNAPTICS_S3528) \
 	|| defined(CONFIG_MTK_S7020) \
-	|| defined(CONFIG_TOUCHSCREEN_MTK_SYNAPTICS_3320_50) || defined(CONFIG_TOUCHSCREEN_FTS)
+	|| defined(CONFIG_TOUCHSCREEN_MTK_SYNAPTICS_3320_50)
 #include <linux/input/mt.h>
 #endif /* CONFIG_MTK_S3320 */
 /* for magnify velocity******************************************** */
@@ -55,6 +53,7 @@ const struct of_device_id touch_of_match[] = {
 	{ .compatible = "mediatek,touch", },
 	{ .compatible = "mediatek,mt8167-touch", },
 	{ .compatible = "mediatek,touch-himax", },
+	{ .compatible = "goodix,touch", },
 	{},
 };
 
@@ -144,7 +143,7 @@ void tpd_get_dts_info(void)
 			&tpd_dts_data.rst_ext_gpio_num);
 
 	} else {
-		printk("can't find touch compatible custom node\n");
+		TPD_DMESG("can't find touch compatible custom node\n");
 	}
 }
 
@@ -152,7 +151,7 @@ static DEFINE_MUTEX(tpd_set_gpio_mutex);
 void tpd_gpio_as_int(int pin)
 {
 	mutex_lock(&tpd_set_gpio_mutex);
-	printk("[tpd] %s\n", __func__);
+	TPD_DEBUG("[tpd] %s\n", __func__);
 	if (pin == 1)
 		pinctrl_select_state(pinctrl1, eint_as_int);
 	mutex_unlock(&tpd_set_gpio_mutex);
@@ -161,7 +160,7 @@ void tpd_gpio_as_int(int pin)
 void tpd_gpio_output(int pin, int level)
 {
 	mutex_lock(&tpd_set_gpio_mutex);
-	printk("%s pin = %d, level = %d\n", __func__, pin, level);
+	TPD_DEBUG("%s pin = %d, level = %d\n", __func__, pin, level);
 	if (pin == 1) {
 		if (level)
 			pinctrl_select_state(pinctrl1, eint_output1);
@@ -188,7 +187,7 @@ int tpd_get_gpio_info(struct platform_device *pdev)
 {
 	int ret;
 
-	printk("[tpd %d] mt_tpd_pinctrl+++++++++++++++++\n", pdev->id);
+	TPD_DEBUG("[tpd %d] mt_tpd_pinctrl+++++++++++++++++\n", pdev->id);
 	pinctrl1 = devm_pinctrl_get(&pdev->dev);
 	if (IS_ERR(pinctrl1)) {
 		ret = PTR_ERR(pinctrl1);
@@ -199,25 +198,25 @@ int tpd_get_gpio_info(struct platform_device *pdev)
 	pins_default = pinctrl_lookup_state(pinctrl1, "default");
 	if (IS_ERR(pins_default)) {
 		ret = PTR_ERR(pins_default);
-		printk("Cannot find pinctrl default %d!\n", ret);
+		TPD_DMESG("Cannot find pinctrl default %d!\n", ret);
 	}
 #endif
 	eint_as_int = pinctrl_lookup_state(pinctrl1, "state_eint_as_int");
 	if (IS_ERR(eint_as_int)) {
 		ret = PTR_ERR(eint_as_int);
-		printk("Cannot find pinctrl state_eint_as_int!\n");
+		TPD_DMESG("Cannot find pinctrl state_eint_as_int!\n");
 		return ret;
 	}
 	eint_output0 = pinctrl_lookup_state(pinctrl1, "state_eint_output0");
 	if (IS_ERR(eint_output0)) {
 		ret = PTR_ERR(eint_output0);
-		printk("Cannot find pinctrl state_eint_output0!\n");
+		TPD_DMESG("Cannot find pinctrl state_eint_output0!\n");
 		return ret;
 	}
 	eint_output1 = pinctrl_lookup_state(pinctrl1, "state_eint_output1");
 	if (IS_ERR(eint_output1)) {
 		ret = PTR_ERR(eint_output1);
-		printk("Cannot find pinctrl state_eint_output1!\n");
+		TPD_DMESG("Cannot find pinctrl state_eint_output1!\n");
 		return ret;
 	}
 	if (tpd_dts_data.tpd_use_ext_gpio == false) {
@@ -225,18 +224,18 @@ int tpd_get_gpio_info(struct platform_device *pdev)
 			pinctrl_lookup_state(pinctrl1, "state_rst_output0");
 		if (IS_ERR(rst_output0)) {
 			ret = PTR_ERR(rst_output0);
-			printk("Cannot find pinctrl state_rst_output0!\n");
+			TPD_DMESG("Cannot find pinctrl state_rst_output0!\n");
 			return ret;
 		}
 		rst_output1 =
 			pinctrl_lookup_state(pinctrl1, "state_rst_output1");
 		if (IS_ERR(rst_output1)) {
 			ret = PTR_ERR(rst_output1);
-			printk("Cannot find pinctrl state_rst_output1!\n");
+			TPD_DMESG("Cannot find pinctrl state_rst_output1!\n");
 			return ret;
 		}
 	}
-	printk("[tpd%d] mt_tpd_pinctrl----------\n", pdev->id);
+	TPD_DEBUG("[tpd%d] mt_tpd_pinctrl----------\n", pdev->id);
 	return 0;
 }
 
@@ -263,18 +262,18 @@ static long tpd_compat_ioctl(
 	switch (cmd) {
 	case COMPAT_TPD_GET_FILTER_PARA:
 		if (arg32 == NULL) {
-			printk("invalid argument.");
+			pr_info("invalid argument.");
 			return -EINVAL;
 		}
 		ret = file->f_op->unlocked_ioctl(file, TPD_GET_FILTER_PARA,
 					   (unsigned long)arg32);
 		if (ret) {
-			printk("TPD_GET_FILTER_PARA unlocked_ioctl failed.");
+			pr_info("TPD_GET_FILTER_PARA unlocked_ioctl failed.");
 			return ret;
 		}
 		break;
 	default:
-		printk("tpd: unknown IOCTL: 0x%08x\n", cmd);
+		pr_info("tpd: unknown IOCTL: 0x%08x\n", cmd);
 		ret = -ENOIOCTLCMD;
 		break;
 	}
@@ -296,7 +295,7 @@ static long tpd_unlocked_ioctl(struct file *file,
 		err = !access_ok(VERIFY_READ,
 			(void __user *)arg, _IOC_SIZE(cmd));
 	if (err) {
-		printk("tpd: access error: %08X, (%2d, %2d)\n",
+		pr_info("tpd: access error: %08X, (%2d, %2d)\n",
 			cmd, _IOC_DIR(cmd), _IOC_SIZE(cmd));
 		return -EFAULT;
 	}
@@ -338,19 +337,19 @@ static long tpd_unlocked_ioctl(struct file *file,
 
 			if (data == NULL) {
 				err = -EINVAL;
-				printk("GET_FILTER_PARA: data is null\n");
+				TPD_DMESG("GET_FILTER_PARA: data is null\n");
 				break;
 			}
 
 			if (copy_to_user(data, &tpd_filter,
 					sizeof(struct tpd_filter_t))) {
-				printk("GET_FILTER_PARA: copy data error\n");
+				TPD_DMESG("GET_FILTER_PARA: copy data error\n");
 				err = -EFAULT;
 				break;
 			}
 			break;
 	default:
-		printk("tpd: unknown IOCTL: 0x%08x\n", cmd);
+		pr_info("tpd: unknown IOCTL: 0x%08x\n", cmd);
 		err = -ENOIOCTLCMD;
 		break;
 
@@ -419,7 +418,7 @@ static struct notifier_block tpd_fb_notifier;
 /* use fb_notifier */
 static void touch_resume_workqueue_callback(struct work_struct *work)
 {
-	printk("GTP %s\n", __func__);
+	TPD_DEBUG("GTP %s\n", __func__);
 	g_tpd_drv->resume(NULL);
 	tpd_suspend_flag = 0;
 }
@@ -431,7 +430,7 @@ static int tpd_fb_notifier_callback(
 	int blank;
 	int err = 0;
 
-	printk("%s\n", __func__);
+	TPD_DEBUG("%s\n", __func__);
 
 	evdata = data;
 	/* If we aren't interested in this event, skip it immediately ... */
@@ -439,25 +438,25 @@ static int tpd_fb_notifier_callback(
 		return 0;
 
 	blank = *(int *)evdata->data;
-	printk("fb_notify(blank=%d)\n", blank);
+	TPD_DMESG("fb_notify(blank=%d)\n", blank);
 	switch (blank) {
 	case FB_BLANK_UNBLANK:
-		printk("LCD ON Notify\n");
+		TPD_DMESG("LCD ON Notify\n");
 		if (g_tpd_drv && tpd_suspend_flag) {
 			err = queue_work(touch_resume_workqueue,
 						&touch_resume_work);
 			if (!err) {
-				printk("start resume_workqueue failed\n");
+				TPD_DMESG("start resume_workqueue failed\n");
 				return err;
 			}
 		}
 		break;
 	case FB_BLANK_POWERDOWN:
-		printk("LCD OFF Notify\n");
+		TPD_DMESG("LCD OFF Notify\n");
 		if (g_tpd_drv && !tpd_suspend_flag) {
 			err = cancel_work_sync(&touch_resume_work);
 			if (!err)
-				printk("cancel resume_workqueue failed\n");
+				TPD_DMESG("cancel resume_workqueue failed\n");
 			g_tpd_drv->suspend(NULL);
 		}
 		tpd_suspend_flag = 1;
@@ -473,7 +472,7 @@ int tpd_driver_add(struct tpd_driver_t *tpd_drv)
 	int i;
 
 	if (g_tpd_drv != NULL) {
-		printk("touch driver exist\n");
+		TPD_DMESG("touch driver exist\n");
 		return -1;
 	}
 	/* check parameter */
@@ -535,7 +534,7 @@ static void tpd_create_attributes(struct device *dev, struct tpd_attrs *attrs)
 
 	for (; num > 0;) {
 		if (device_create_file(dev, attrs->attr[--num]))
-			printk("mtk_tpd: tpd create attributes file failed\n");
+			pr_info("mtk_tpd: tpd create attributes file failed\n");
 	}
 }
 
@@ -551,15 +550,11 @@ static int tpd_probe(struct platform_device *pdev)
 #endif
 #endif
 
-	printk("enter %s, %d\n", __func__, __LINE__);
-	
-	if (IsAeonHdmi == 1) {
-		printk("Display device is hdmi, disable touchscreen!\n");
-		return -ENOMEM;
-	}
+	TPD_DMESG("enter %s, %d\n", __func__, __LINE__);
+	pr_info("enter %s, %d\n", __func__, __LINE__);
 
 	if (misc_register(&tpd_misc_device))
-		printk("mtk_tpd: tpd_misc_device register failed\n");
+		pr_info("mtk_tpd: tpd_misc_device register failed\n");
 	tpd_get_gpio_info(pdev);
 	tpd = kmalloc(sizeof(struct tpd_device), GFP_KERNEL);
 	if (tpd == NULL)
@@ -602,13 +597,13 @@ static int tpd_probe(struct platform_device *pdev)
 #ifdef CONFIG_LCM_WIDTH
 		ret = kstrtoul(CONFIG_LCM_WIDTH, 0, &tpd_res_x);
 		if (ret < 0) {
-			printk("Touch down get lcm_x failed");
+			pr_info("Touch down get lcm_x failed");
 			return ret;
 		}
 		TPD_RES_X = tpd_res_x;
 		ret = kstrtoul(CONFIG_LCM_HEIGHT, 0, &tpd_res_x);
 		if (ret < 0) {
-			printk("Touch down get lcm_y failed");
+			pr_info("Touch down get lcm_y failed");
 			return ret;
 		}
 		TPD_RES_Y = tpd_res_y;
@@ -620,8 +615,6 @@ static int tpd_probe(struct platform_device *pdev)
 		TPD_RES_X = 2048;
 	if (1600 == TPD_RES_Y)
 		TPD_RES_Y = 1536;
-	//TPD_RES_X =2340;
-	//TPD_RES_Y =1080;
 	pr_debug("mtk_tpd: TPD_RES_X = %lu, TPD_RES_Y = %lu\n",
 		TPD_RES_X, TPD_RES_Y);
 
@@ -641,7 +634,7 @@ static int tpd_probe(struct platform_device *pdev)
 	&& !defined(CONFIG_MTK_S3320_50) && !defined(CONFIG_MTK_MIT200) \
 	&& !defined(CONFIG_TOUCHSCREEN_SYNAPTICS_S3528) \
 	&& !defined(CONFIG_MTK_S7020) \
-	&& !defined(CONFIG_TOUCHSCREEN_MTK_SYNAPTICS_3320_50) && !defined(CONFIG_TOUCHSCREEN_FTS)
+	&& !defined(CONFIG_TOUCHSCREEN_MTK_SYNAPTICS_3320_50)
 	set_bit(BTN_TOUCH, tpd->dev->keybit);
 #endif /* CONFIG_MTK_S3320 */
 	set_bit(INPUT_PROP_DIRECT, tpd->dev->propbit);
@@ -654,7 +647,7 @@ static int tpd_probe(struct platform_device *pdev)
 			tpd_driver_list[i].tpd_local_init();
 			/* msleep(1); */
 			if (tpd_load_status == 1) {
-				printk("%s, tpd_driver_name=%s\n", __func__,
+				TPD_DMESG("%s, tpd_driver_name=%s\n", __func__,
 					  tpd_driver_list[i].tpd_device_name);
 				g_tpd_drv = &tpd_driver_list[i];
 				break;
@@ -667,9 +660,9 @@ static int tpd_probe(struct platform_device *pdev)
 			/* touch_type:0: r-touch, 1: C-touch */
 			touch_type = 0;
 			g_tpd_drv->tpd_local_init();
-			printk("Generic touch panel driver\n");
+			TPD_DMESG("Generic touch panel driver\n");
 		} else {
-			printk("no touch driver is loaded!!\n");
+			TPD_DMESG("no touch driver is loaded!!\n");
 			return 0;
 		}
 	}
@@ -678,7 +671,7 @@ static int tpd_probe(struct platform_device *pdev)
 	/* use fb_notifier */
 	tpd_fb_notifier.notifier_call = tpd_fb_notifier_callback;
 	if (fb_register_client(&tpd_fb_notifier))
-		printk("register fb_notifier fail!\n");
+		TPD_DMESG("register fb_notifier fail!\n");
 	/* TPD_TYPE_CAPACITIVE handle */
 	if (touch_type == 1) {
 
@@ -695,7 +688,7 @@ static int tpd_probe(struct platform_device *pdev)
 	|| defined(CONFIG_MTK_S3320_50) || defined(CONFIG_MTK_MIT200) \
 	|| defined(CONFIG_TOUCHSCREEN_SYNAPTICS_S3528) \
 	|| defined(CONFIG_MTK_S7020) \
-	|| defined(CONFIG_TOUCHSCREEN_MTK_SYNAPTICS_3320_50)|| defined(CONFIG_TOUCHSCREEN_FTS)
+	|| defined(CONFIG_TOUCHSCREEN_MTK_SYNAPTICS_3320_50)
 		input_set_abs_params(tpd->dev,
 		ABS_MT_PRESSURE, 0, 255, 0, 0);
 		input_set_abs_params(tpd->dev,
@@ -708,7 +701,7 @@ static int tpd_probe(struct platform_device *pdev)
 		input_set_abs_params(tpd->dev,
 			ABS_MT_TOUCH_MINOR, 0, 100, 0, 0);
 #endif /* CONFIG_MTK_S3320 */
-		printk("Cap touch panel driver\n");
+		TPD_DMESG("Cap touch panel driver\n");
 	}
 	input_set_abs_params(tpd->dev, ABS_X, 0, TPD_RES_X, 0, 0);
 	input_set_abs_params(tpd->dev, ABS_Y, 0, TPD_RES_Y, 0, 0);
@@ -718,7 +711,7 @@ static int tpd_probe(struct platform_device *pdev)
 	input_set_abs_params(tpd->dev, ABS_MT_TRACKING_ID, 0, 10, 0, 0);
 
 	if (input_register_device(tpd->dev))
-		printk("input_register_device failed.(tpd)\n");
+		TPD_DMESG("input_register_device failed.(tpd)\n");
 	else
 		tpd_register_flag = 1;
 	if (g_tpd_drv->tpd_have_button)
@@ -738,26 +731,26 @@ static int tpd_remove(struct platform_device *pdev)
 /* called when loaded into kernel */
 static void tpd_init_work_callback(struct work_struct *work)
 {
-	printk("MediaTek touch panel driver init\n");
+	TPD_DEBUG("MediaTek touch panel driver init\n");
 	if (platform_driver_register(&tpd_driver) != 0)
-		printk("unable to register touch panel driver.\n");
+		TPD_DMESG("unable to register touch panel driver.\n");
 }
 static int __init tpd_device_init(void)
 {
 	int res = 0;
-
+	pr_info("[%s-%s-%d]\n", __FILE__, __func__, __LINE__);
 	tpd_init_workqueue = create_singlethread_workqueue("mtk-tpd");
 	INIT_WORK(&tpd_init_work, tpd_init_work_callback);
 
 	res = queue_work(tpd_init_workqueue, &tpd_init_work);
 	if (!res)
-		printk("tpd : touch device init failed res:%d\n", res);
+		pr_info("tpd : touch device init failed res:%d\n", res);
 	return 0;
 }
 /* should never be called */
 static void __exit tpd_device_exit(void)
 {
-	printk("MediaTek touch panel driver exit\n");
+	TPD_DMESG("MediaTek touch panel driver exit\n");
 	/* input_unregister_device(tpd->dev); */
 	platform_driver_unregister(&tpd_driver);
 }
